@@ -957,10 +957,7 @@ impl TorrentContext {
                     return false;
                 }
                 let (b_idx, mask) = get_bitfield_index_and_mask(piece);
-                if b_idx < peer_bitfield.len() && (peer_bitfield[b_idx] & mask) != 0 {
-                    return false;
-                }
-                true
+                !(b_idx < peer_bitfield.len() && (peer_bitfield[b_idx] & mask) != 0)
             })
             .collect();
 
