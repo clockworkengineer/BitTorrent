@@ -455,15 +455,8 @@ impl UdpAnnouncer {
             ))
         }
     }
-}
-
-impl Announcer for UdpAnnouncer {
-    /// Executes the UDP announce process by ensuring connection, transmitting announce command, and parsing the response.
-    fn announce(
-        &mut self,
-        tracker: &TrackerAnnounceContext,
-    ) -> Result<AnnounceResponse, BitTorrentError> {
-        Tracker::log_announce(tracker);
+    /// Ensures the UDP socket is bound and holds a valid (< 60s old) tracker connection ID.
+    fn ensure_connected(&mut self) -> Result<(), BitTorrentError> {
         if self.connected {
             if let Some(at) = self.connected_at {
                 if at.elapsed() > Duration::from_secs(60) {
@@ -479,6 +472,18 @@ impl Announcer for UdpAnnouncer {
                 return Err(e);
             }
         }
+        Ok(())
+    }
+}
+
+impl Announcer for UdpAnnouncer {
+    /// Executes the UDP announce process by ensuring connection, transmitting announce command, and parsing the response.
+    fn announce(
+        &mut self,
+        tracker: &TrackerAnnounceContext,
+    ) -> Result<AnnounceResponse, BitTorrentError> {
+        Tracker::log_announce(tracker);
+        self.ensure_connected()?;
         let transaction_id: u32 = rand::random();
         let reply = match self.send_command(&self.build_announce_packet(tracker, transaction_id)) {
             Ok(r) => r,
@@ -538,21 +543,7 @@ impl Announcer for UdpAnnouncer {
         &mut self,
         tracker: &TrackerAnnounceContext,
     ) -> Result<ScrapeResponse, BitTorrentError> {
-        if self.connected {
-            if let Some(at) = self.connected_at {
-                if at.elapsed() > Duration::from_secs(60) {
-                    self.connected = false;
-                    self.connection_id = 0;
-                }
-            }
-        }
-        self.ensure_socket()?;
-        if !self.connected {
-            if let Err(e) = self.connect() {
-                self.socket = None;
-                return Err(e);
-            }
-        }
+        self.ensure_connected()?;
         let transaction_id: u32 = rand::random();
         let reply = match self
             .send_command(&self.build_scrape_packet(&tracker.info_hash, transaction_id))

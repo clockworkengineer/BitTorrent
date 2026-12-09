@@ -26,6 +26,24 @@ pub const BLOCK_SIZE: usize = 16_384;
 /// SHA-256 hash length in bytes.
 pub const HASH_SIZE: usize = 32;
 
+/// Computes `SHA256(left || right)` for two Merkle tree sibling nodes.
+#[inline]
+fn hash_pair(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(left);
+    hasher.update(right);
+    hasher.finalize().into()
+}
+
+/// Reduces a power-of-two Merkle layer by hashing adjacent sibling pairs.
+fn reduce_layer(layer: &[[u8; 32]]) -> Vec<[u8; 32]> {
+    let mut next = Vec::with_capacity(layer.len() / 2);
+    for pair in layer.chunks_exact(2) {
+        next.push(hash_pair(&pair[0], &pair[1]));
+    }
+    next
+}
+
 /// A cryptographic proof verifying that a 16 KiB block belongs to a file's Merkle tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MerkleProof {
@@ -52,15 +70,11 @@ impl MerkleProof {
         }
 
         for sibling in &self.path {
-            let mut hasher = Sha256::new();
-            if idx % 2 == 0 {
-                hasher.update(&cur);
-                hasher.update(sibling);
+            cur = if idx % 2 == 0 {
+                hash_pair(&cur, sibling)
             } else {
-                hasher.update(sibling);
-                hasher.update(&cur);
-            }
-            cur = hasher.finalize().into();
+                hash_pair(sibling, &cur)
+            };
             idx /= 2;
         }
 
@@ -141,14 +155,7 @@ impl MerkleTree {
             if prev_layer.len() <= 1 {
                 break;
             }
-            let mut next_layer = Vec::with_capacity(prev_layer.len() / 2);
-            for pair in prev_layer.chunks_exact(2) {
-                let mut hasher = Sha256::new();
-                hasher.update(&pair[0]);
-                hasher.update(&pair[1]);
-                next_layer.push(hasher.finalize().into());
-            }
-            layers.push(next_layer);
+            layers.push(reduce_layer(prev_layer));
         }
 
         let root = layers
@@ -272,14 +279,7 @@ impl MerkleTree {
         }
 
         while cur.len() > 1 {
-            let mut next = Vec::with_capacity(cur.len() / 2);
-            for pair in cur.chunks_exact(2) {
-                let mut hasher = Sha256::new();
-                hasher.update(&pair[0]);
-                hasher.update(&pair[1]);
-                next.push(hasher.finalize().into());
-            }
-            cur = next;
+            cur = reduce_layer(&cur);
         }
 
         cur[0]
@@ -414,29 +414,18 @@ impl MerkleTree {
         // Hash up the base hashes
         let mut cur_level = base_hashes.clone();
         while cur_level.len() > 1 {
-            let mut next = Vec::with_capacity(cur_level.len() / 2);
-            for pair in cur_level.chunks_exact(2) {
-                let mut hasher = Sha256::new();
-                hasher.update(&pair[0]);
-                hasher.update(&pair[1]);
-                next.push(hasher.finalize().into());
-            }
-            cur_level = next;
+            cur_level = reduce_layer(&cur_level);
         }
 
         let mut sub_root: [u8; 32] = cur_level[0];
         let mut j = (index / length) as usize;
 
         for uncle in &uncle_hashes {
-            let mut hasher = Sha256::new();
-            if j % 2 == 0 {
-                hasher.update(&sub_root);
-                hasher.update(uncle);
+            sub_root = if j % 2 == 0 {
+                hash_pair(&sub_root, uncle)
             } else {
-                hasher.update(uncle);
-                hasher.update(&sub_root);
-            }
-            sub_root = hasher.finalize().into();
+                hash_pair(uncle, &sub_root)
+            };
             j /= 2;
         }
 

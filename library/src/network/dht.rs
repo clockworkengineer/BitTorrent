@@ -169,7 +169,7 @@ impl RoutingTable {
     }
 }
 
-// --- KRPC Bencode serialization helpers ---
+// --- KRPC Bencode serialization helpers (backed by crate::bencode) ---
 fn encode_dict_start(out: &mut Vec<u8>) {
     out.push(b'd');
 }
@@ -177,11 +177,46 @@ fn encode_dict_end(out: &mut Vec<u8>) {
     out.push(b'e');
 }
 fn encode_string(key: &str, out: &mut Vec<u8>) {
-    out.extend_from_slice(format!("{}:{}", key.len(), key).as_bytes());
+    crate::bencode::push_str(key, out);
 }
 fn encode_bytes(bytes: &[u8], out: &mut Vec<u8>) {
-    out.extend_from_slice(format!("{}:", bytes.len()).as_bytes());
-    out.extend_from_slice(bytes);
+    crate::bencode::push_bytes(bytes, out);
+}
+
+fn compute_dht_token(ip: std::net::IpAddr, token_salt: u32) -> Vec<u8> {
+    let mut hasher = sha1::Sha1::default();
+    hasher.update(ip.to_string().as_bytes());
+    hasher.update(&token_salt.to_be_bytes());
+    hasher.finalize().to_vec()
+}
+
+fn encode_compact_nodes(nodes: &[DhtNode]) -> Vec<u8> {
+    let mut compact_nodes = Vec::with_capacity(nodes.len() * 26);
+    for node in nodes {
+        compact_nodes.extend_from_slice(&node.id);
+        if let Ok(ip_addr) = node.ip.parse::<std::net::Ipv4Addr>() {
+            compact_nodes.extend_from_slice(&ip_addr.octets());
+        } else {
+            compact_nodes.extend_from_slice(&[0, 0, 0, 0]);
+        }
+        compact_nodes.extend_from_slice(&node.port.to_be_bytes());
+    }
+    compact_nodes
+}
+
+fn finish_and_send_krpc_reply(
+    socket: &UdpSocket,
+    src_addr: std::net::SocketAddr,
+    t: &[u8],
+    reply: &mut Vec<u8>,
+) {
+    encode_dict_end(reply); // end r
+    encode_string("t", reply);
+    encode_bytes(t, reply);
+    encode_string("y", reply);
+    encode_string("r", reply);
+    encode_dict_end(reply);
+    let _ = socket.send_to(reply, src_addr);
 }
 
 pub struct Dht {
@@ -303,17 +338,9 @@ impl Dht {
                                         if q == b"ping" {
                                             encode_string("id", &mut reply);
                                             encode_bytes(&local_id, &mut reply);
-                                            encode_dict_end(&mut reply); // end r
-
-                                            // t: tid
-                                            encode_string("t", &mut reply);
-                                            encode_bytes(t, &mut reply);
-                                            // y: "r"
-                                            encode_string("y", &mut reply);
-                                            encode_string("r", &mut reply);
-                                            encode_dict_end(&mut reply);
-
-                                            let _ = socket.send_to(&reply, src_addr);
+                                            finish_and_send_krpc_reply(
+                                                &socket, src_addr, t, &mut reply,
+                                            );
                                         } else if q == b"find_node" {
                                             let target_id_bytes =
                                                 a.dict_get(b"target").and_then(|n| n.as_string());
@@ -326,36 +353,15 @@ impl Dht {
                                                 let closest = routing_table
                                                     .lock_safe()
                                                     .closest_nodes(&target, 8);
-                                                let mut compact_nodes = Vec::new();
-                                                for node in closest {
-                                                    compact_nodes.extend_from_slice(&node.id);
-                                                    if let Ok(ip_addr) =
-                                                        node.ip.parse::<std::net::Ipv4Addr>()
-                                                    {
-                                                        compact_nodes
-                                                            .extend_from_slice(&ip_addr.octets());
-                                                    } else {
-                                                        compact_nodes
-                                                            .extend_from_slice(&[0, 0, 0, 0]);
-                                                    }
-                                                    compact_nodes.extend_from_slice(
-                                                        &node.port.to_be_bytes(),
-                                                    );
-                                                }
+                                                let compact_nodes = encode_compact_nodes(&closest);
 
                                                 encode_string("id", &mut reply);
                                                 encode_bytes(&local_id, &mut reply);
                                                 encode_string("nodes", &mut reply);
                                                 encode_bytes(&compact_nodes, &mut reply);
-                                                encode_dict_end(&mut reply); // end r
-
-                                                encode_string("t", &mut reply);
-                                                encode_bytes(t, &mut reply);
-                                                encode_string("y", &mut reply);
-                                                encode_string("r", &mut reply);
-                                                encode_dict_end(&mut reply);
-
-                                                let _ = socket.send_to(&reply, src_addr);
+                                                finish_and_send_krpc_reply(
+                                                    &socket, src_addr, t, &mut reply,
+                                                );
                                             }
                                         } else if q == b"get_peers" {
                                             let ih_bytes = a
@@ -368,15 +374,8 @@ impl Dht {
                                                 let mut target = [0u8; 20];
                                                 target.copy_from_slice(ih);
 
-                                                // Generate token
-                                                let token = {
-                                                    let mut hasher = sha1::Sha1::default();
-                                                    hasher.update(
-                                                        src_addr.ip().to_string().as_bytes(),
-                                                    );
-                                                    hasher.update(&token_salt.to_be_bytes());
-                                                    hasher.finalize().to_vec()
-                                                };
+                                                let token =
+                                                    compute_dht_token(src_addr.ip(), token_salt);
 
                                                 encode_string("id", &mut reply);
                                                 encode_bytes(&local_id, &mut reply);
@@ -387,7 +386,6 @@ impl Dht {
                                                     encode_string("token", &mut reply);
                                                     encode_bytes(&token, &mut reply);
                                                     encode_string("values", &mut reply);
-                                                    // Encode compact peers list
                                                     let compact =
                                                         Self::encode_compact_peers(&peers);
                                                     reply.push(b'l');
@@ -399,37 +397,16 @@ impl Dht {
                                                     let closest = routing_table
                                                         .lock_safe()
                                                         .closest_nodes(&target, 8);
-                                                    let mut compact_nodes = Vec::new();
-                                                    for node in closest {
-                                                        compact_nodes.extend_from_slice(&node.id);
-                                                        if let Ok(ip_addr) =
-                                                            node.ip.parse::<std::net::Ipv4Addr>()
-                                                        {
-                                                            compact_nodes.extend_from_slice(
-                                                                &ip_addr.octets(),
-                                                            );
-                                                        } else {
-                                                            compact_nodes
-                                                                .extend_from_slice(&[0, 0, 0, 0]);
-                                                        }
-                                                        compact_nodes.extend_from_slice(
-                                                            &node.port.to_be_bytes(),
-                                                        );
-                                                    }
+                                                    let compact_nodes =
+                                                        encode_compact_nodes(&closest);
                                                     encode_string("nodes", &mut reply);
                                                     encode_bytes(&compact_nodes, &mut reply);
                                                     encode_string("token", &mut reply);
                                                     encode_bytes(&token, &mut reply);
                                                 }
-                                                encode_dict_end(&mut reply); // end r
-
-                                                encode_string("t", &mut reply);
-                                                encode_bytes(t, &mut reply);
-                                                encode_string("y", &mut reply);
-                                                encode_string("r", &mut reply);
-                                                encode_dict_end(&mut reply);
-
-                                                let _ = socket.send_to(&reply, src_addr);
+                                                finish_and_send_krpc_reply(
+                                                    &socket, src_addr, t, &mut reply,
+                                                );
                                             }
                                         } else if q == b"announce_peer" {
                                             let ih_bytes = a
@@ -446,14 +423,8 @@ impl Dht {
                                             {
                                                 let p_str = String::from_utf8_lossy(p_bytes);
                                                 let port = p_str.parse::<u16>().unwrap_or(0);
-                                                let expected_token = {
-                                                    let mut hasher = sha1::Sha1::default();
-                                                    hasher.update(
-                                                        src_addr.ip().to_string().as_bytes(),
-                                                    );
-                                                    hasher.update(&token_salt.to_be_bytes());
-                                                    hasher.finalize().to_vec()
-                                                };
+                                                let expected_token =
+                                                    compute_dht_token(src_addr.ip(), token_salt);
 
                                                 if tok == expected_token.as_slice()
                                                     && port > 0
@@ -486,15 +457,9 @@ impl Dht {
 
                                                 encode_string("id", &mut reply);
                                                 encode_bytes(&local_id, &mut reply);
-                                                encode_dict_end(&mut reply); // end r
-
-                                                encode_string("t", &mut reply);
-                                                encode_bytes(t, &mut reply);
-                                                encode_string("y", &mut reply);
-                                                encode_string("r", &mut reply);
-                                                encode_dict_end(&mut reply);
-
-                                                let _ = socket.send_to(&reply, src_addr);
+                                                finish_and_send_krpc_reply(
+                                                    &socket, src_addr, t, &mut reply,
+                                                );
                                             }
                                         }
                                     }

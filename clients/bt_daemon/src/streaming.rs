@@ -5,13 +5,13 @@
 
 use std::io::{BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use torrent_client_shared::{
-    FileInfo, find_primary_media_file, is_allowed_local_host, is_media_filename, read_http_request,
-    send_cors_preflight_response, send_http_error, serve_http_range_stream,
+    ConcurrencyGuard, extract_file_infos, find_primary_media_file, is_allowed_local_host,
+    read_http_request, send_cors_preflight_response, send_http_error, serve_http_range_stream,
 };
 
 const MAX_CONCURRENT_STREAMS: usize = 32;
@@ -83,18 +83,7 @@ pub fn handle_stream_client(mut stream: TcpStream, engine: Arc<Mutex<Engine>>) {
             && segments[2] == "files"
             && let Ok(ctx) = session_state.session.context().lock()
         {
-            let files: Vec<FileInfo> = ctx
-                .files_to_download
-                .iter()
-                .enumerate()
-                .map(|(idx, f)| FileInfo {
-                    index: idx,
-                    name: f.torrent_path.clone(),
-                    length: f.length,
-                    is_media: is_media_filename(&f.torrent_path),
-                    priority: f.priority.as_str().to_string(),
-                })
-                .collect();
+            let files = extract_file_infos(&ctx);
             drop(ctx);
             drop(e);
             let json = serde_json::to_string(&files).unwrap_or_else(|_| "[]".into());
@@ -194,7 +183,9 @@ pub fn start_stream_server(engine: Arc<Mutex<Engine>>, port: u16) {
 
         let active_streams = Arc::new(AtomicUsize::new(0));
         for mut tcp_stream in listener.incoming().flatten() {
-            if active_streams.load(Ordering::Relaxed) >= MAX_CONCURRENT_STREAMS {
+            let Some(_guard) =
+                ConcurrencyGuard::try_acquire(&active_streams, MAX_CONCURRENT_STREAMS)
+            else {
                 let _ = send_http_error(
                     &mut tcp_stream,
                     503,
@@ -202,18 +193,10 @@ pub fn start_stream_server(engine: Arc<Mutex<Engine>>, port: u16) {
                     "Too many concurrent streams",
                 );
                 continue;
-            }
-            active_streams.fetch_add(1, Ordering::Relaxed);
-            let active_clone = active_streams.clone();
+            };
             let eng = engine.clone();
             std::thread::spawn(move || {
-                struct StreamGuard(Arc<AtomicUsize>);
-                impl Drop for StreamGuard {
-                    fn drop(&mut self) {
-                        self.0.fetch_sub(1, Ordering::Relaxed);
-                    }
-                }
-                let _guard = StreamGuard(active_clone);
+                let _guard = _guard;
                 handle_stream_client(tcp_stream, eng);
             });
         }

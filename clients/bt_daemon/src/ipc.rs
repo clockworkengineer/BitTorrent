@@ -11,7 +11,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::net::UnixListener;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
+use torrent_client_shared::ConcurrencyGuard;
 
 #[cfg(unix)]
 pub struct IpcServer {
@@ -40,20 +41,14 @@ impl IpcServer {
         for stream in listener.incoming() {
             match stream {
                 Ok(stream) => {
-                    if active_clients.load(Ordering::Relaxed) >= MAX_CONCURRENT_IPC_CLIENTS {
+                    let Some(_guard) =
+                        ConcurrencyGuard::try_acquire(&active_clients, MAX_CONCURRENT_IPC_CLIENTS)
+                    else {
                         continue;
-                    }
-                    active_clients.fetch_add(1, Ordering::Relaxed);
-                    let active_clone = active_clients.clone();
+                    };
                     let handler_clone = handler.clone();
                     std::thread::spawn(move || {
-                        struct ClientGuard(std::sync::Arc<AtomicUsize>);
-                        impl Drop for ClientGuard {
-                            fn drop(&mut self) {
-                                self.0.fetch_sub(1, Ordering::Relaxed);
-                            }
-                        }
-                        let _guard = ClientGuard(active_clone);
+                        let _guard = _guard;
                         let mut writer = match stream.try_clone() {
                             Ok(w) => w,
                             Err(_) => return,
@@ -190,25 +185,19 @@ impl IpcServer {
                 || last_err == 997
                 || last_err == windows_sys::Win32::Foundation::ERROR_PIPE_CONNECTED
             {
-                if active_clients.load(Ordering::Relaxed) >= MAX_CONCURRENT_IPC_CLIENTS {
+                let Some(_guard) =
+                    ConcurrencyGuard::try_acquire(&active_clients, MAX_CONCURRENT_IPC_CLIENTS)
+                else {
                     unsafe {
                         DisconnectNamedPipe(pipe);
                         CloseHandle(pipe);
                     }
                     continue;
-                }
-                active_clients.fetch_add(1, Ordering::Relaxed);
-                let active_clone = active_clients.clone();
+                };
                 let handler_clone = handler.clone();
                 let pipe_raw = pipe as usize;
                 std::thread::spawn(move || {
-                    struct ClientGuard(std::sync::Arc<AtomicUsize>);
-                    impl Drop for ClientGuard {
-                        fn drop(&mut self) {
-                            self.0.fetch_sub(1, Ordering::Relaxed);
-                        }
-                    }
-                    let _guard = ClientGuard(active_clone);
+                    let _guard = _guard;
                     let h_pipe = pipe_raw as HANDLE;
                     let mut buf = [0u8; 4096];
                     let mut read_bytes = 0u32;

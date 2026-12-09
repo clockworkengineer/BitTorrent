@@ -4,6 +4,7 @@
 //! Bencode format, which is the standard serialization format used by BitTorrent.
 
 use crate::error::{BencodeError, BitTorrentError};
+use crate::utils::bencode_tokenizer::{BencodeToken, BencodeTokenizer};
 use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec::Vec;
@@ -42,6 +43,21 @@ impl<'a> BNode<'a> {
             _ => None,
         }
     }
+
+    /// Retrieves a dictionary integer entry and parses it as `T`.
+    pub fn dict_get_int<T: core::str::FromStr>(&self, key: &[u8]) -> Option<T> {
+        self.dict_get(key)
+            .and_then(|n| n.as_number_bytes())
+            .and_then(|b| core::str::from_utf8(b).ok())
+            .and_then(|s| s.parse::<T>().ok())
+    }
+
+    /// Retrieves a dictionary string entry as a UTF-8 `&str`.
+    pub fn dict_get_str(&self, key: &[u8]) -> Option<&str> {
+        self.dict_get(key)
+            .and_then(|n| n.as_string())
+            .and_then(|b| core::str::from_utf8(b).ok())
+    }
 }
 
 /// Helper struct providing entry points for decoding and encoding Bencode data.
@@ -52,12 +68,11 @@ impl Bencode {
     /// Returns an error if the input contains invalid Bencode or trailing bytes.
     pub fn decode(buffer: &[u8]) -> Result<BNode<'_>, BitTorrentError> {
         let mut parser = Parser {
-            buffer,
-            position: 0,
+            tokenizer: BencodeTokenizer::new(buffer),
             depth: 0,
         };
         let node = parser.decode_bnode()?;
-        if parser.position != parser.buffer.len() {
+        if parser.tokenizer.position() != buffer.len() {
             return Err(BitTorrentError::Bencode(BencodeError::TrailingBytes));
         }
         Ok(node)
@@ -67,12 +82,11 @@ impl Bencode {
     /// This is useful when raw payload bytes follow the Bencode message.
     pub fn decode_partial(buffer: &[u8]) -> Result<(BNode<'_>, usize), BitTorrentError> {
         let mut parser = Parser {
-            buffer,
-            position: 0,
+            tokenizer: BencodeTokenizer::new(buffer),
             depth: 0,
         };
         let node = parser.decode_bnode()?;
-        Ok((node, parser.position))
+        Ok((node, parser.tokenizer.position()))
     }
 
     /// Encodes a `BNode` structure into a Bencode-compliant byte vector.
@@ -119,31 +133,35 @@ impl Bencode {
 }
 
 const MAX_DEPTH: usize = 50;
-const MAX_STRING_LEN: usize = 16_777_216; // 16 MB limit
 
-/// A Bencode parser state tracker.
+/// A Bencode parser state tracker backed by [`BencodeTokenizer`].
 struct Parser<'a> {
-    buffer: &'a [u8],
-    position: usize,
+    tokenizer: BencodeTokenizer<'a>,
     depth: usize,
 }
 
 impl<'a> Parser<'a> {
-    /// Decodes the next `BNode` from the stream based on the leading byte indicator.
+    /// Decodes the next `BNode` from the token stream.
     fn decode_bnode(&mut self) -> Result<BNode<'a>, BitTorrentError> {
+        let tok = self
+            .tokenizer
+            .next_token()
+            .ok_or_else(|| BitTorrentError::Bencode(BencodeError::UnexpectedEnd))??;
+        self.decode_token(tok)
+    }
+
+    /// Decodes a `BNode` given an already-consumed leading token.
+    fn decode_token(&mut self, token: BencodeToken<'a>) -> Result<BNode<'a>, BitTorrentError> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
             return Err(BitTorrentError::Bencode(BencodeError::NestingDepthExceeded));
         }
-        let byte = self
-            .current_byte()
-            .ok_or_else(|| BitTorrentError::Bencode(BencodeError::UnexpectedEnd))?;
-        let node = match byte {
-            b'd' => self.decode_dictionary(),
-            b'l' => self.decode_list(),
-            b'i' => self.decode_integer(),
-            b'0'..=b'9' => self.decode_string().map(BNode::String),
-            _ => Err(BitTorrentError::Bencode(BencodeError::InvalidByte(*byte))),
+        let node = match token {
+            BencodeToken::DictStart => self.decode_dictionary(),
+            BencodeToken::ListStart => self.decode_list(),
+            BencodeToken::Integer(bytes) => Ok(BNode::Number(bytes)),
+            BencodeToken::String(bytes) => Ok(BNode::String(bytes)),
+            BencodeToken::End => Err(BitTorrentError::Bencode(BencodeError::InvalidByte(b'e'))),
         };
         self.depth -= 1;
         node
@@ -151,104 +169,94 @@ impl<'a> Parser<'a> {
 
     /// Decodes a Bencode dictionary (starts with 'd', ends with 'e').
     fn decode_dictionary(&mut self) -> Result<BNode<'a>, BitTorrentError> {
-        self.position += 1;
         let mut dict = Vec::new();
-        while self.current_byte() != Some(&b'e') {
-            let key = self.decode_string()?;
-            let value = self.decode_bnode()?;
-            dict.push((key, value));
+        loop {
+            let key_tok = self
+                .tokenizer
+                .next_token()
+                .ok_or_else(|| BitTorrentError::Bencode(BencodeError::UnexpectedEnd))??;
+            match key_tok {
+                BencodeToken::End => break,
+                BencodeToken::String(key) => {
+                    let value = self.decode_bnode()?;
+                    dict.push((key, value));
+                }
+                _ => {
+                    return Err(BitTorrentError::Bencode(BencodeError::InvalidStringLength));
+                }
+            }
         }
-        self.position += 1;
         Ok(BNode::Dictionary(dict))
     }
 
     /// Decodes a Bencode list (starts with 'l', ends with 'e').
     fn decode_list(&mut self) -> Result<BNode<'a>, BitTorrentError> {
-        self.position += 1;
         let mut list = Vec::new();
-        while self.current_byte() != Some(&b'e') {
-            list.push(self.decode_bnode()?);
+        loop {
+            let tok = self
+                .tokenizer
+                .next_token()
+                .ok_or_else(|| BitTorrentError::Bencode(BencodeError::UnexpectedEnd))??;
+            if tok == BencodeToken::End {
+                break;
+            }
+            list.push(self.decode_token(tok)?);
         }
-        self.position += 1;
         Ok(BNode::List(list))
     }
+}
 
-    /// Decodes a Bencode integer (starts with 'i', ends with 'e').
-    fn decode_integer(&mut self) -> Result<BNode<'a>, BitTorrentError> {
-        self.position += 1;
-        let start = self.position;
-        while let Some(&b) = self.current_byte() {
-            if b == b'e' {
-                break;
-            }
-            if !(b'0'..=b'9').contains(&b) && b != b'-' {
-                return Err(BitTorrentError::Bencode(BencodeError::InvalidDigit));
-            }
-            self.position += 1;
-        }
-        let end = self.position;
-        if self.current_byte() != Some(&b'e') {
-            return Err(BitTorrentError::Bencode(BencodeError::UnterminatedInteger));
-        }
-        let number_bytes = &self.buffer[start..end];
-        if number_bytes.len() > 20 {
-            return Err(BitTorrentError::Bencode(BencodeError::IntegerTooLong));
-        }
-        let number_str = core::str::from_utf8(number_bytes)
-            .map_err(|e| BitTorrentError::Bencode(BencodeError::Custom(e.to_string())))?;
-        if number_str.is_empty()
-            || number_str == "-"
-            || number_str == "-0"
-            || (number_str.starts_with('0') && number_str.len() > 1)
-            || (number_str.starts_with("-0"))
-            || number_str.parse::<i64>().is_err()
-        {
-            return Err(BitTorrentError::Bencode(BencodeError::InvalidIntegerFormat));
-        }
-        self.position += 1;
-        Ok(BNode::Number(number_bytes))
-    }
+/// Appends a bencoded byte string (`<len>:<bytes>`) into `out`.
+pub fn push_bytes(bytes: &[u8], out: &mut Vec<u8>) {
+    out.extend_from_slice(bytes.len().to_string().as_bytes());
+    out.push(b':');
+    out.extend_from_slice(bytes);
+}
 
-    /// Decodes a Bencode string (format: <length>:<data>).
-    fn decode_string(&mut self) -> Result<&'a [u8], BitTorrentError> {
-        let start = self.position;
-        while let Some(&b) = self.current_byte() {
-            if b == b':' {
-                break;
-            }
-            if !b.is_ascii_digit() {
-                return Err(BitTorrentError::Bencode(BencodeError::InvalidStringLength));
-            }
-            self.position += 1;
-        }
-        let length_bytes = core::str::from_utf8(&self.buffer[start..self.position])
-            .map_err(|e| BitTorrentError::Bencode(BencodeError::Custom(e.to_string())))?;
-        if length_bytes.is_empty() || (length_bytes.starts_with('0') && length_bytes != "0") {
-            return Err(BitTorrentError::Bencode(BencodeError::InvalidStringLength));
-        }
-        if length_bytes.len() > 10 {
-            return Err(BitTorrentError::Bencode(BencodeError::StringTooLong));
-        }
-        let length = length_bytes
-            .parse::<usize>()
-            .map_err(BitTorrentError::from)?;
-        if length > MAX_STRING_LEN {
-            return Err(BitTorrentError::Bencode(BencodeError::StringTooLong));
-        }
-        self.position += 1;
-        let end = self.position + length;
-        if end > self.buffer.len() {
-            return Err(BitTorrentError::Bencode(BencodeError::UnexpectedEnd));
-        }
-        let string_bytes = &self.buffer[self.position..end];
-        self.position = end;
-        Ok(string_bytes)
-    }
+/// Appends a bencoded UTF-8 string into `out`.
+pub fn push_str(s: &str, out: &mut Vec<u8>) {
+    push_bytes(s.as_bytes(), out);
+}
 
-    /// Returns a reference to the byte at the current parser position, if in bounds.
-    fn current_byte(&self) -> Option<&u8> {
-        self.buffer.get(self.position)
+/// Encodes a signed 64-bit integer into bencode (`i<val>e`).
+pub fn encode_int(val: i64) -> Vec<u8> {
+    alloc::format!("i{}e", val).into_bytes()
+}
+
+/// Encodes a byte slice into a bencoded string (`<len>:<bytes>`).
+pub fn encode_bytes(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + 12);
+    push_bytes(bytes, &mut out);
+    out
+}
+
+/// Encodes a UTF-8 string into a bencoded string.
+pub fn encode_str(s: &str) -> Vec<u8> {
+    encode_bytes(s.as_bytes())
+}
+
+/// Encodes a slice of pre-encoded bencode items into a bencode list (`l...e`).
+pub fn encode_list(items: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.push(b'l');
+    for item in items {
+        out.extend_from_slice(item);
     }
+    out.push(b'e');
+    out
+}
+
+/// Sorts dictionary entries lexicographically by key and encodes them into a bencode dictionary (`d...e`).
+pub fn encode_dict(entries: &mut [(&[u8], Vec<u8>)]) -> Vec<u8> {
+    entries.sort_by(|a, b| a.0.cmp(b.0));
+    let mut out = Vec::new();
+    out.push(b'd');
+    for (k, v) in entries.iter() {
+        push_bytes(k, &mut out);
+        out.extend_from_slice(v);
+    }
+    out.push(b'e');
+    out
 }
 
 /// Helper function to serialize a `BNode` recursively into Bencode format.

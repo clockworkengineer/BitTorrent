@@ -11,7 +11,11 @@ use std::time::UNIX_EPOCH;
 use crate::core::metainfo::FilePriority;
 use crate::core::torrent_context::{TorrentContext, TorrentStatus};
 use crate::error::BitTorrentError;
-use crate::utils::bencode::{BNode, Bencode};
+use crate::utils::bencode::{
+    BNode, Bencode, encode_bytes as encode_bencode_bytes, encode_dict as encode_bencode_dict,
+    encode_int as encode_bencode_int, encode_list as encode_bencode_list,
+    encode_str as encode_bencode_str,
+};
 
 /// Metadata for an individual file stored within a fast-resume entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,8 +121,7 @@ impl FastResumeData {
         if index >= self.num_pieces {
             return false;
         }
-        let byte_idx = index / 8;
-        let bit_mask = 0x80 >> (index % 8);
+        let (byte_idx, bit_mask) = crate::util::get_bitfield_index_and_mask(index as u32);
         if byte_idx < self.bitfield.len() {
             (self.bitfield[byte_idx] & bit_mask) != 0
         } else {
@@ -131,8 +134,7 @@ impl FastResumeData {
         if index >= self.num_pieces {
             return;
         }
-        let byte_idx = index / 8;
-        let bit_mask = 0x80 >> (index % 8);
+        let (byte_idx, bit_mask) = crate::util::get_bitfield_index_and_mask(index as u32);
         if byte_idx < self.bitfield.len() {
             if have {
                 self.bitfield[byte_idx] |= bit_mask;
@@ -434,8 +436,7 @@ impl FastResumeData {
             let mut bf = vec![0u8; (actual_len + 7) / 8];
             for (i, &p) in pieces.iter().enumerate().take(actual_len) {
                 if p != 0 {
-                    let byte_idx = i / 8;
-                    let bit_mask = 0x80 >> (i % 8);
+                    let (byte_idx, bit_mask) = crate::util::get_bitfield_index_and_mask(i as u32);
                     bf[byte_idx] |= bit_mask;
                 }
             }
@@ -571,47 +572,9 @@ impl FastResumeData {
     }
 }
 
-// Bencode encoding helper functions
-fn encode_bencode_int(val: i64) -> Vec<u8> {
-    format!("i{}e", val).into_bytes()
-}
-
-fn encode_bencode_bytes(bytes: &[u8]) -> Vec<u8> {
-    let mut out = format!("{}:", bytes.len()).into_bytes();
-    out.extend_from_slice(bytes);
-    out
-}
-
-fn encode_bencode_str(s: &str) -> Vec<u8> {
-    encode_bencode_bytes(s.as_bytes())
-}
-
-fn encode_bencode_list(items: &[Vec<u8>]) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.push(b'l');
-    for item in items {
-        out.extend_from_slice(item);
-    }
-    out.push(b'e');
-    out
-}
-
-fn encode_bencode_dict(entries: &mut [(&[u8], Vec<u8>)]) -> Vec<u8> {
-    entries.sort_by(|a, b| a.0.cmp(b.0));
-    let mut out = Vec::new();
-    out.push(b'd');
-    for (k, v) in entries.iter() {
-        let key_encoded = encode_bencode_bytes(k);
-        out.extend_from_slice(&key_encoded);
-        out.extend_from_slice(v);
-    }
-    out.push(b'e');
-    out
-}
-
 // Bencode decoding helper functions
 fn get_int(node: &BNode, key: &[u8]) -> Option<i64> {
-    node.dict_get(key).and_then(parse_bnode_int)
+    node.dict_get_int::<i64>(key)
 }
 
 fn parse_bnode_int(node: &BNode) -> Option<i64> {

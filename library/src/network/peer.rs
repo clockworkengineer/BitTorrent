@@ -898,15 +898,12 @@ impl Peer {
                             }
                         }
                         let meta_size = bnode
-                            .dict_get(b"metadata_size")
+                            .dict_get_int::<usize>(b"metadata_size")
                             .or_else(|| {
                                 bnode
                                     .dict_get(b"m")
-                                    .and_then(|m| m.dict_get(b"metadata_size"))
-                            })
-                            .and_then(|n| n.as_number_bytes())
-                            .and_then(|b| core::str::from_utf8(b).ok())
-                            .and_then(|s| s.parse::<usize>().ok());
+                                    .and_then(|m| m.dict_get_int::<usize>(b"metadata_size"))
+                            });
                         if let Some(size) = meta_size {
                             if size > 0 && size <= crate::network::metadata_fetcher::MAX_METADATA_SIZE {
                                 self.metadata_size = Some(size);
@@ -919,27 +916,16 @@ impl Peer {
                 {
                     if let Ok((bnode, consumed)) = crate::bencode::Bencode::decode_partial(payload)
                     {
-                        let msg_type = bnode
-                            .dict_get(b"msg_type")
-                            .and_then(|n| n.as_number_bytes())
-                            .and_then(|b| core::str::from_utf8(b).ok())
-                            .and_then(|s| s.parse::<u8>().ok());
-                        let piece = bnode
-                            .dict_get(b"piece")
-                            .and_then(|n| n.as_number_bytes())
-                            .and_then(|b| core::str::from_utf8(b).ok())
-                            .and_then(|s| s.parse::<u32>().ok());
+                        let msg_type = bnode.dict_get_int::<u8>(b"msg_type");
+                        let piece = bnode.dict_get_int::<u32>(b"piece");
 
                         match msg_type {
                             Some(1) => {
                                 // Data
                                 if let Some(p) = piece {
                                     let size_opt = bnode
-                                        .dict_get(b"total_size")
-                                        .or_else(|| bnode.dict_get(b"metadata_size"))
-                                        .and_then(|n| n.as_number_bytes())
-                                        .and_then(|b| core::str::from_utf8(b).ok())
-                                        .and_then(|s| s.parse::<usize>().ok());
+                                        .dict_get_int::<usize>(b"total_size")
+                                        .or_else(|| bnode.dict_get_int::<usize>(b"metadata_size"));
                                     if let Some(size) = size_opt {
                                         if size > 0
                                             && size

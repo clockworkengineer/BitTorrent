@@ -238,6 +238,62 @@ pub struct PieceAvailabilityInfo {
     pub swarm_rarity: Vec<u16>,
 }
 
+/// Extracts structured file information from an active session's TorrentContext.
+pub fn extract_file_infos(ctx: &bittorrent_rs::internals::TorrentContext) -> Vec<FileInfo> {
+    ctx.files_to_download
+        .iter()
+        .enumerate()
+        .map(|(idx, f)| FileInfo {
+            index: idx,
+            name: f.torrent_path.clone(),
+            length: f.length,
+            is_media: is_media_filename(&f.torrent_path),
+            priority: f.priority.as_str().to_string(),
+        })
+        .collect()
+}
+
+/// RAII concurrency limiter guard backed by an `Arc<AtomicUsize>`.
+pub struct ConcurrencyGuard {
+    counter: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl ConcurrencyGuard {
+    /// Attempts to acquire a concurrency slot if `counter < max`.
+    pub fn try_acquire(
+        counter: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        max: usize,
+    ) -> Option<Self> {
+        use std::sync::atomic::Ordering;
+        let mut current = counter.load(Ordering::Relaxed);
+        loop {
+            if current >= max {
+                return None;
+            }
+            match counter.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => {
+                    return Some(Self {
+                        counter: counter.clone(),
+                    });
+                }
+                Err(actual) => current = actual,
+            }
+        }
+    }
+}
+
+impl Drop for ConcurrencyGuard {
+    fn drop(&mut self) {
+        self.counter
+            .fetch_sub(1, std::sync::atomic::Ordering::Release);
+    }
+}
+
 /// Extracts structured peer information from an active session's TorrentContext.
 pub fn extract_peer_infos(ctx: &bittorrent_rs::internals::TorrentContext) -> Vec<PeerInfo> {
     let mut result = Vec::new();

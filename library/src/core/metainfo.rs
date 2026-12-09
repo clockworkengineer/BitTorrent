@@ -338,27 +338,7 @@ impl MetaInfoFile {
                     let val_token = tokenizer.next_token().ok_or_else(|| {
                         BitTorrentError::Bencode(crate::error::BencodeError::UnexpectedEnd)
                     })??;
-
-                    let mut depth = 0;
-                    match val_token {
-                        BencodeToken::DictStart | BencodeToken::ListStart => {
-                            depth += 1;
-                            while depth > 0 {
-                                let tok = tokenizer.next_token().ok_or_else(|| {
-                                    BitTorrentError::Bencode(
-                                        crate::error::BencodeError::UnexpectedEnd,
-                                    )
-                                })??;
-                                if tok == BencodeToken::DictStart || tok == BencodeToken::ListStart
-                                {
-                                    depth += 1;
-                                } else if tok == BencodeToken::End {
-                                    depth -= 1;
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
+                    tokenizer.skip_value(val_token)?;
                     let end_pos = tokenizer.position();
                     let raw_info_bytes = &self.meta_info_data[start_pos..end_pos];
 
@@ -521,26 +501,7 @@ impl MetaInfoFile {
                                                 }
                                             }
                                             _ => {
-                                                // Skip
-                                                let mut depth = 0;
-                                                match f_val {
-                                                    BencodeToken::DictStart
-                                                    | BencodeToken::ListStart => {
-                                                        depth += 1;
-                                                        while depth > 0 {
-                                                            let t = info_tokenizer.next_token()
-                                                                .ok_or_else(|| BitTorrentError::Bencode(crate::error::BencodeError::UnexpectedEnd))??;
-                                                            if t == BencodeToken::DictStart
-                                                                || t == BencodeToken::ListStart
-                                                            {
-                                                                depth += 1;
-                                                            } else if t == BencodeToken::End {
-                                                                depth -= 1;
-                                                            }
-                                                        }
-                                                    }
-                                                    _ => {}
-                                                }
+                                                info_tokenizer.skip_value(f_val)?;
                                             }
                                         }
                                     }
@@ -617,35 +578,12 @@ impl MetaInfoFile {
                                 }
                             }
                             _ => {
-                                // Skip
                                 let val = info_tokenizer.next_token().ok_or_else(|| {
                                     BitTorrentError::Bencode(
                                         crate::error::BencodeError::UnexpectedEnd,
                                     )
                                 })??;
-                                let mut depth = 0;
-                                match val {
-                                    BencodeToken::DictStart | BencodeToken::ListStart => {
-                                        depth += 1;
-                                        while depth > 0 {
-                                            let t = info_tokenizer.next_token().ok_or_else(
-                                                || {
-                                                    BitTorrentError::Bencode(
-                                                        crate::error::BencodeError::UnexpectedEnd,
-                                                    )
-                                                },
-                                            )??;
-                                            if t == BencodeToken::DictStart
-                                                || t == BencodeToken::ListStart
-                                            {
-                                                depth += 1;
-                                            } else if t == BencodeToken::End {
-                                                depth -= 1;
-                                            }
-                                        }
-                                    }
-                                    _ => {}
-                                }
+                                info_tokenizer.skip_value(val)?;
                             }
                         }
                     }
@@ -704,29 +642,10 @@ impl MetaInfoFile {
                     }
                 }
                 _ => {
-                    // Skip
                     let val = tokenizer.next_token().ok_or_else(|| {
                         BitTorrentError::Bencode(crate::error::BencodeError::UnexpectedEnd)
                     })??;
-                    let mut depth = 0;
-                    match val {
-                        BencodeToken::DictStart | BencodeToken::ListStart => {
-                            depth += 1;
-                            while depth > 0 {
-                                let t = tokenizer.next_token().ok_or_else(|| {
-                                    BitTorrentError::Bencode(
-                                        crate::error::BencodeError::UnexpectedEnd,
-                                    )
-                                })??;
-                                if t == BencodeToken::DictStart || t == BencodeToken::ListStart {
-                                    depth += 1;
-                                } else if t == BencodeToken::End {
-                                    depth -= 1;
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
+                    tokenizer.skip_value(val)?;
                 }
             }
         }
@@ -1215,57 +1134,13 @@ impl MetaInfoFile {
                 "Torrent file path cannot be empty.".into(),
             ));
         }
-        if path.contains('\0') {
-            return Err(BitTorrentError::Parse(
-                "Torrent file path cannot contain null bytes.".into(),
-            ));
-        }
         if path.starts_with('/') || path.starts_with('\\') {
             return Err(BitTorrentError::Parse(
                 "Torrent file paths must be relative.".into(),
             ));
         }
-        if path.contains(':') {
-            return Err(BitTorrentError::Parse(
-                "Torrent file path contains invalid colon characters.".into(),
-            ));
-        }
         for segment in path.split(|c| c == '/' || c == '\\') {
-            if segment.is_empty() {
-                return Err(BitTorrentError::Parse(
-                    "Torrent file path contains an empty path segment.".into(),
-                ));
-            }
-            if segment == "." || segment == ".." {
-                return Err(BitTorrentError::Parse(
-                    "Torrent file path contains invalid relative segments.".into(),
-                ));
-            }
-
-            // Check Windows reserved names case-insensitively
-            let mut stem = segment.to_uppercase();
-            if let Some(pos) = stem.find('.') {
-                stem.truncate(pos);
-            }
-            match stem.as_str() {
-                "CON" | "PRN" | "AUX" | "NUL" => {
-                    return Err(BitTorrentError::Parse(format!(
-                        "Path contains reserved Windows device name: {}",
-                        segment
-                    )));
-                }
-                _ => {}
-            }
-            if (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 {
-                if let Some(digit) = stem.chars().nth(3) {
-                    if digit.is_ascii_digit() && digit != '0' {
-                        return Err(BitTorrentError::Parse(format!(
-                            "Path contains reserved Windows device name: {}",
-                            segment
-                        )));
-                    }
-                }
-            }
+            validate_path_segment(segment)?;
         }
         Ok(())
     }
@@ -1298,6 +1173,30 @@ fn validate_path_segment(segment: &str) -> Result<(), BitTorrentError> {
         return Err(BitTorrentError::Parse(
             "Torrent file path segment contains invalid relative traversal.".into(),
         ));
+    }
+    // Check Windows reserved device names case-insensitively
+    let mut stem = segment.to_uppercase();
+    if let Some(pos) = stem.find('.') {
+        stem.truncate(pos);
+    }
+    match stem.as_str() {
+        "CON" | "PRN" | "AUX" | "NUL" => {
+            return Err(BitTorrentError::Parse(format!(
+                "Path contains reserved Windows device name: {}",
+                segment
+            )));
+        }
+        _ => {}
+    }
+    if (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 {
+        if let Some(digit) = stem.chars().nth(3) {
+            if digit.is_ascii_digit() && digit != '0' {
+                return Err(BitTorrentError::Parse(format!(
+                    "Path contains reserved Windows device name: {}",
+                    segment
+                )));
+            }
+        }
     }
     Ok(())
 }
@@ -1378,27 +1277,7 @@ fn parse_file_tree_tokenized(
                         }
                     }
                     _ => {
-                        // Skip prop_val
-                        let mut depth = 0;
-                        match prop_val {
-                            BencodeToken::DictStart | BencodeToken::ListStart => {
-                                depth += 1;
-                                while depth > 0 {
-                                    let t = tokenizer.next_token().ok_or_else(|| {
-                                        BitTorrentError::Bencode(
-                                            crate::error::BencodeError::UnexpectedEnd,
-                                        )
-                                    })??;
-                                    if t == BencodeToken::DictStart || t == BencodeToken::ListStart
-                                    {
-                                        depth += 1;
-                                    } else if t == BencodeToken::End {
-                                        depth -= 1;
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
+                        tokenizer.skip_value(prop_val)?;
                     }
                 }
             }
