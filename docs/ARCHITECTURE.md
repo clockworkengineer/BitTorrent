@@ -10,20 +10,21 @@ The workspace is organized into a modular hierarchy:
 
 ```
 BitTorrent/
-├── library/                       # Core BitTorrent protocol library (optionally #![no_std])
+├── library/                       # Core BitTorrent protocol library (#![deny(unsafe_code)], optionally #![no_std])
 │   ├── src/
-│   │   ├── core/                  # Metadata, context, selectors, Merkle tree, builder & upgrader
-│   │   ├── network/               # Peer wire, uTP, WebRTC, trackers, DHT, LSD, PEX, MSE, NAT
+│   │   ├── core/                  # Metadata, context, swarm_manager, selectors, Merkle tree, builder & upgrader
+│   │   ├── network/               # Peer wire, extension_handler.rs, utp/{mod,header,congestion,socket}.rs,
+│   │   │                          # WebRTC, trackers, DHT, LSD, PEX, MSE, NAT
 │   │   ├── session/               # Session orchestrator, worker loops, choking policies, WebSeed
 │   │   ├── storage/               # Disk I/O, cache write coalescing, fast-resume, streams, verify pool
-│   │   └── utils/                 # Bencode, I/O traits, error types, and static buffer pools
-│   └── tests/                     # Comprehensive integration test suite (60+ test suites)
+│   │   └── utils/                 # Bencode, I/O traits, error types, SSRF/IP helpers, static buffer pools
+│   └── tests/                     # Comprehensive integration & security test suites
 ├── clients/                       # Applications built on top of the library
 │   ├── torrent_client/            # Desktop GUI application (egui/eframe)
-│   ├── bt_daemon/                 # Headless server daemon & bt-cli command-line management tool
-│   ├── bt_webui/                  # Modern Web UI gateway and dashboard
+│   ├── bt_daemon/                 # Headless server daemon (ipc, ipc_handler, session_pool, stream_server) & bt-cli
+│   ├── bt_webui/                  # Web UI gateway (src/lib.rs library + src/main.rs CLI entrypoint)
 │   ├── sync_hub/                  # Local-first encrypted LAN folder sync client
-│   └── torrent_client_shared/     # Shared IPC data structures, formatters, and models
+│   └── torrent_client_shared/     # Shared IPC protocol, DaemonClient/IpcDaemonClient, StreamServer, ConcurrencyGuard
 ├── examples/                      # 8 standalone demonstration applications
 ├── packaging/                     # Inno Setup installer script and Windows release automation
 └── docs/                          # Architecture, API references, BEP matrix, and user manuals
@@ -62,11 +63,13 @@ BitTorrent/
 
 ### 2.4 Transport Layer & Protocol Extensions
 
-- **Micro Transport Protocol (uTP — BEP 29)**:
+- **Micro Transport Protocol (uTP — BEP 29)** (`library/src/network/utp/{mod,header,congestion,socket}.rs`):
   - `UtpSocketAdapter` wrapping UDP sockets as `AsyncSocket` transports.
-  - **RFC 6817 LEDBAT**: Congestion window scaling driven by one-way delay tracking via sliding-window `DelayTracker`.
-  - **SACK Extension**: Selective acknowledgment bitmask parsing, circular 16-bit sequence gap detection, and bounded out-of-order reassembly buffers (`BTreeMap<u16, Vec<u8>>`).
-  - **RFC 6298 Fast Retransmission**: Microsecond RTT/RTO tracking and exponential timeout backoff.
+  - **RFC 6817 LEDBAT**: Congestion window scaling driven by one-way delay tracking via sliding-window `DelayTracker` (`congestion.rs`).
+  - **SACK Extension**: Selective acknowledgment bitmask parsing (`header.rs`), circular 16-bit sequence gap detection, and bounded out-of-order reassembly buffers (`BTreeMap<u16, Vec<u8>>`).
+  - **RFC 6298 Fast Retransmission**: Microsecond RTT/RTO tracking and exponential timeout backoff (`socket.rs`).
+- **Extensible BEP 10 Extension Registry (`library/src/network/extension_handler.rs`)**:
+  - `ExtensionHandler` trait and `ExtensionRegistry` decouple `Peer::handle_peer_message` from concrete BEP 10 extensions (`UtMetadataHandler`, `UtPexHandler`, `UtHolepunchHandler`) following the Open/Closed Principle (OCP), allowing new extensions to be registered via `register_global_extension` without modifying core peer wire dispatch.
 - **WebTorrent WebRTC Bridge**:
   - `WebRtcSocketAdapter` message-oriented framing for WebRTC Data Channels.
   - `WebTorrentAnnouncer` handling JSON WebSocket announce and scrape protocols (`ws://` and `wss://`).
@@ -214,18 +217,30 @@ TorrentSession::stop()
 - **In-Process GUI Model (`torrent_client`)**: The desktop application embeds `bittorrent-rs` directly, running the UI thread on `eframe` and background download sessions on cooperative worker threads.
 - **Client-Server Headless Model (`bt_daemon` + `bt-cli` / `bt_webui`)**:
   - `bt_daemon` acts as a multi-torrent server managing swarms, disk I/O, and fast-resume persistence.
-  - `bt-cli` and `bt_webui` communicate with `bt_daemon` via a high-performance IPC protocol (Unix domain sockets on Linux/macOS, Windows Named Pipes on Windows).
-  - `bt_webui` acts as a reverse gateway, translating browser HTTP REST and WebSocket requests into IPC commands for the daemon.
+  - `bt-cli` and `bt_webui` communicate with `bt_daemon` via a high-performance IPC protocol (Unix domain sockets with `0o600` permissions on Linux/macOS; Windows Named Pipes with owner-only SDDL DACLs and `PIPE_REJECT_REMOTE_CLIENTS`).
+  - `bt_webui` splits its reusable Axum router, security middleware, and handlers into `clients/bt_webui/src/lib.rs` (accepting an injected `Arc<dyn DaemonClient>`) while `src/main.rs` handles CLI parsing and binds the server.
+
+### 4.1 SOLID & Dependency-Inversion Abstractions
+
+| Abstraction | Location | Role |
+| :--- | :--- | :--- |
+| `HttpClient::get_range` & `WebSeedDownloadParams` | `library/src/utils/io_traits.rs`, `library/src/session/webseed.rs` | Decouples WebSeed HTTP range fetching from concrete HTTP clients (DIP) and replaces wide parameter lists with a structured parameter object |
+| `ExtensionHandler` & `ExtensionRegistry` | `library/src/network/extension_handler.rs` | Open/Closed (OCP) strategy registry for BEP 10 peer extensions (`ut_metadata`, `ut_pex`, `ut_holepunch`) |
+| `DaemonClient` & `IpcDaemonClient` | `clients/torrent_client_shared/src/ipc.rs` | Abstracts daemon IPC communication so `bt_webui` and tests can swap mock or IPC clients (DIP) |
+| `StateRepository` & `InMemoryStateRepository` | `clients/bt_daemon/src/state.rs` | Decouples daemon state persistence from storage backends (DIP/ISP) |
+| `ConcurrencyGuard` | `clients/torrent_client_shared/src/lib.rs` | RAII atomic connection slot guard shared by IPC servers and HTTP stream servers (DRY) |
 
 ---
 
 ## 5. Security & Robustness Considerations
 
+- **`#![deny(unsafe_code)]`**: Enabled at the crate root of `bittorrent-rs`, with audited `#[allow(unsafe_code)]` scoped strictly to `#![no_std]` primitives (`SpinLock` and `StaticBufferPool`).
 - **Deadlock-Free Lock Hierarchy**:
   - Event listeners (`ContextEventListener`) utilize `try_lock()` to prevent re-entrant mutex deadlocks during peer disconnection cascades.
   - `TorrentContext::disconnect_all_peers` drops `peer_swarm` write locks before closing peer sockets.
   - Relay rendezvous operations in holepunching release internal state locks before socket dispatch.
 - **Memory Safety & Denial-of-Service Defense**:
-  - Out-of-order reassembly buffers in uTP are bounded (`max_out_of_order_packets = 128`), discarding flood packets.
-  - Path traversal validation in `MetaInfoFile` sanitizes all relative file paths from untrusted torrent metadata.
+  - Out-of-order reassembly buffers in uTP are bounded (`max_out_of_order_packets = 128`), discarding flood packets, with `version == 1`, `MAX_UTP_EXTENSIONS = 16`, and SACK length validation.
+  - Path traversal and symlink confinement in `MetaInfoFile`, `FileAllocation`, `DiskBlockStorage`, and `FastResumeData` prevent arbitrary file writes or escapes outside download roots.
   - Zero-copy Bencode slice decoders enforce maximum depth recursion limits to prevent stack overflow.
+  - See [`SECURITY-ARCHITECTURE.md`](SECURITY-ARCHITECTURE.md) for the complete threat model and 35-test CVE mitigation matrix.

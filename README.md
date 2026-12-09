@@ -1,6 +1,7 @@
 # BitTorrent-rs
 
 [![CI](https://github.com/clockworkengineer/BitTorrent/actions/workflows/ci.yml/badge.svg)](https://github.com/clockworkengineer/BitTorrent/actions/workflows/ci.yml)
+[![Security Audit](https://github.com/clockworkengineer/BitTorrent/actions/workflows/security.yml/badge.svg)](https://github.com/clockworkengineer/BitTorrent/actions/workflows/security.yml)
 [![Rust](https://img.shields.io/badge/Rust-2024-orange.svg)](https://www.rust-lang.org/)
 [![Version: 0.3.0](https://img.shields.io/badge/Version-0.3.0-blue.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE-MIT)
@@ -25,6 +26,7 @@ An enterprise-grade, `#![no_std]`-capable BitTorrent client, daemon, Web UI, and
 - **NAT & Firewall Traversal**: Dual-mode UPnP (SSDP/IGD SOAP) and NAT-PMP (RFC 6886) port mapping, alongside BEP 55 `ut_holepunch` peer rendezvous traversal.
 - **Decentralized Discovery**: Kademlia DHT (BEP 5, BEP 32 IPv6, BEP 51 scrape), Local Service Discovery (LSD — BEP 14), and dual-stack Peer Exchange (PEX — BEP 11) with IPv6 support.
 - **Privacy & Traffic Obfuscation**: Message Stream Encryption (MSE / PE) via Diffie-Hellman + RC4 ciphers, and strict Private Torrent enforcement (BEP 27).
+- **Security Hardening & Isolation**: `#![deny(unsafe_code)]` core library, 35-test CVE/vulnerability regression suite, symlink-confined storage, SSRF egress filtering, DHT rate limiting, swarm IP auto-banning, owner-only IPC sockets/Windows SDDL named pipes, and default Bearer token auth with DNS-rebinding/CSRF guards on `bt_webui`.
 - **Bare-Metal Portability**: Core protocol logic, Bencode parsing, and message framing compile cleanly under `#![no_std]` targets using hardware-agnostic `AsyncSocket` and `BlockStorage` abstractions.
 
 ---
@@ -119,6 +121,7 @@ cargo run -p bt_daemon --bin bt-cli -- upgrade input.torrent ./downloads --forma
 | :--- | :--- |
 | [`docs/BEP-COMPLIANCE.md`](docs/BEP-COMPLIANCE.md) | **BEP Compliance Matrix**: Full breakdown of all 24 supported BitTorrent specifications. |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | **System Architecture**: High-level subsystems, concurrency model, data flow, and IPC layout. |
+| [`docs/SECURITY-ARCHITECTURE.md`](docs/SECURITY-ARCHITECTURE.md) | **Security Architecture**: Threat model, CVE mitigation matrix, IPC/WebUI isolation, and unsafe-code policy. |
 | [`docs/API-REFERENCE.md`](docs/API-REFERENCE.md) | **Public API Reference**: `TorrentSession`, builder patterns, configuration, and data structures. |
 | [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) | **End-User Guide**: Instructions for GUI client, daemon, Web UI, and settings. |
 | [`docs/CLI-REFERENCE.md`](docs/CLI-REFERENCE.md) | **CLI Reference**: Complete manual for the `bt-cli` command-line tool. |

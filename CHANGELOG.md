@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Security
+- **CVE & Protocol Vulnerability Remediation (35-Test Security Suite)**:
+  - Hardened `.torrent` and `.fastresume` path parsers against path traversal, null-byte delimiter injection, and absolute path segments (CVE-2009-1760, CVE-2015-5224).
+  - Enforced canonicalized root/symlink confinement across `file_allocation.rs`, `disk_block_storage.rs`, `bt_daemon` `delete_data`, and `torrent_client` removal flows.
+  - Bounded Bencode and BEP 52 `file tree` recursion depth, BEP 53 `so=` range expansion, BEP 47 `num_pieces`, BEP 9 `metadata_size`, BEP 52 Merkle `proof_layers`/uncles, `TorrentUpgrader` piece lengths, and checked arithmetic for total sizes and storage capacities.
+  - Hardened peer wire (`Request` length/bounds, `Bitfield` spare bits, `Have` bounds, `Peer.extension_ids` cap, `protocol_strikes`), uTP (`version == 1`, `MAX_UTP_EXTENSIONS = 16`, SACK length validation), UDP/HTTP tracker decoders (truncation, response cap, port-0/peer-flood filtering), PEX, UPnP (CRLF injection & bounded HTTP reads), DHT (transaction ID cap & `DhtRateLimiter`), Holepunch (invalid endpoint rejection), WebRTC (4 MiB read buffer cap), and MSE/PE (`DiffieHellman::validate_public_key`, `compute_shared_secret_checked`, empty-key `Rc4` safety, `Drop` zeroization).
+  - Added `SwarmManager` IP auto-banning (`ban_ip`, `is_ip_banned`), optional SSRF private-IP egress filtering (`SessionConfig::block_private_tracker_ips`, `util::{is_private_or_loopback_ip, validate_public_http_url}`), `#![deny(unsafe_code)]` on `bittorrent-rs`, expanded protocol fuzzing (`library/tests/fuzz_protocol_tests.rs`), and automated `cargo audit` CI workflow (`.github/workflows/security.yml`).
+- **Local Service & IPC Hardening**:
+  - `bt_webui`: Enabled default startup 64-hex-character Bearer authentication token (`--auth-token`, `BT_WEBUI_TOKEN`, `--no-auth`, `?token=`) with constant-time verification, `Host`/`Origin` DNS-rebinding & CSRF checks, `X-Frame-Options: DENY`, and canonical hex `info_hash` validation.
+  - `bt_daemon` & `StreamServer`: Enforced Windows Named Pipe owner-only SDDL DACL + `PIPE_REJECT_REMOTE_CLIENTS`, Unix `0o600` socket permissions, 64 KiB IPC frame cap, 32-client IPC/stream concurrency caps, loopback-only streaming defaults, 16 KiB / 128-header caps, inverted-range `416`, and non-wildcard CORS.
+
+### Refactored
+- **DRY Consolidation**: Backed `Bencode` with `BencodeTokenizer`, added `BNode::dict_get_int`/`dict_get_str`, consolidated shared Bencode encoders, Merkle hashing (`hash_pair`, `reduce_layer`), DHT/UDP announcer/uTP SACK helpers, `torrent_client_shared::{extract_file_infos, ConcurrencyGuard}`, and `bt_daemon` `with_engine`.
+- **SOLID Architecture**: Added `HttpClient::get_range` and `WebSeedDownloadParams` (DIP), `DaemonClient`/`IpcDaemonClient` (DIP), `StateRepository`/`InMemoryStateRepository` (DIP/ISP), `ExtensionHandler`/`ExtensionRegistry` (`UtMetadataHandler`, `UtPexHandler`, `UtHolepunchHandler`) (OCP), decomposed `utp.rs` into `utp/{mod,header,congestion,socket}.rs` (SRP), and extracted `clients/bt_webui/src/lib.rs` for testability.
+
+### Documentation
+- Added `docs/SECURITY-ARCHITECTURE.md` covering the threat model, 35-test CVE mitigation matrix, local service isolation, and unsafe-code policy.
+- Updated `SECURITY.md`, `docs/DAEMON-AND-WEBUI.md`, `docs/ARCHITECTURE.md`, `docs/API-REFERENCE.md`, `docs/UTP.md`, `docs/ENCRYPTION.md`, `docs/STREAMING.md`, `docs/README.md`, and `README.md`.
+
 ## [0.3.0] - 2026-10-27
 
 ### Added

@@ -6,8 +6,13 @@ We take security seriously. We provide security patches and updates for the foll
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.1.x   | :white_check_mark: |
-| < 0.1   | :x:                |
+| 0.3.x   | :white_check_mark: |
+| < 0.3   | :x:                |
+
+## Security Architecture & Continuous Auditing
+
+- For our threat model, CVE/vulnerability mitigation matrix, IPC/WebUI isolation controls, and `#![deny(unsafe_code)]` policy, see [`docs/SECURITY-ARCHITECTURE.md`](docs/SECURITY-ARCHITECTURE.md).
+- Dependency advisories are audited continuously via [`cargo audit`](.github/workflows/security.yml).
 
 ## Reporting a Vulnerability
 

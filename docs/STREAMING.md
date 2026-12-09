@@ -39,7 +39,7 @@ BitTorrent-rs introduces a **seekable media streaming engine** that combines:
 
 ## 2. The `TorrentStream` API
 
-The core streaming abstraction is implemented in [`library/src/storage/stream.rs`](file:///c:/Projects/BitTorrent/library/src/storage/stream.rs).
+The core streaming abstraction is implemented in [`library/src/storage/stream.rs`](../library/src/storage/stream.rs).
 
 ### 2.1 Standard Trait Implementation
 `TorrentStream` implements standard Rust `Read` and `Seek`:
@@ -80,12 +80,17 @@ When streaming is activated, the session attaches `StreamingPieceSelector`:
 
 To allow external media players to stream video without custom plugins, both the Desktop GUI and server daemon embed a lightweight multi-threaded HTTP server:
 
-- **HTTP `206 Partial Content`**: Handles standard HTTP range request headers (`Range: bytes=start-end`).
+- **HTTP `206 Partial Content`**: Handles standard HTTP range request headers (`Range: bytes=start-end`) and returns `416 Range Not Satisfiable` on inverted or out-of-bounds ranges.
 - **MIME Type Autodetection**: Automatically detects content types (`video/mp4`, `video/webm`, `video/x-matroska`, `audio/mpeg`, etc.) based on file extension.
 - **Multi-File URL Routing**:
   - `/stream`: Streams the largest or primary media file in the torrent.
   - `/stream/:file_index`: Streams a specific file index from a multi-file torrent.
-- **Cross-Origin Support**: Emits CORS headers allowing web browser frontends (like `bt_webui`) to stream video directly.
+- **Security Hardening**:
+  - **Loopback-Only Binding**: Binds to `127.0.0.1` by default.
+  - **DNS Rebinding Protection**: Validates incoming `Host` headers against loopback hosts (`127.0.0.1`, `localhost`, `[::1]`).
+  - **Request Bounds**: Caps HTTP request headers at **16 KiB** and **128 header lines** to prevent slowloris/header-flood DoS.
+  - **Non-Wildcard CORS**: Omits wildcard `Access-Control-Allow-Origin: *` headers so arbitrary third-party web origins cannot read local media streams.
+  - **Concurrency Cap**: Enforces a **32-stream** concurrent connection cap (`ConcurrencyGuard`).
 
 ---
 

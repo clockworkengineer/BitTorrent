@@ -1,6 +1,15 @@
 # uTorrent Transport Protocol (uTP — BEP 29)
 
-The library provides a high-performance **uTP transport adapter** in [`library/src/network/utp.rs`](file:///c:/Projects/BitTorrent/library/src/network/utp.rs), wrapping UDP sockets as `AsyncSocket`-compatible transports capable of driving BitTorrent peer wire connections.
+The library provides a high-performance **uTP transport adapter** organized as a modular submodule tree under [`library/src/network/utp/`](../library/src/network/utp/mod.rs), wrapping UDP sockets as `AsyncSocket`-compatible transports capable of driving BitTorrent peer wire connections.
+
+### Module Layout
+
+| Module | Responsibility |
+| :--- | :--- |
+| [`utp/mod.rs`](../library/src/network/utp/mod.rs) | Public facade re-exporting header, congestion, SACK, and socket types |
+| [`utp/header.rs`](../library/src/network/utp/header.rs) | 20-byte BEP 29 header encoding/decoding, chained extension parsing, and SACK bitmask helpers (`fill_sack_bits`) |
+| [`utp/congestion.rs`](../library/src/network/utp/congestion.rs) | RFC 6817 LEDBAT `DelayTracker`, `LedbatCongestionController`, and `LossRecoveryState` |
+| [`utp/socket.rs`](../library/src/network/utp/socket.rs) | `UtpSocketAdapter` state machine, out-of-order reassembly, RFC 6298 RTT/RTO, and `UtpPipelineMetrics` |
 
 ---
 
@@ -53,6 +62,12 @@ Every uTP packet begins with a fixed **20-byte header** (`UtpHeader`), followed 
 | `wnd_size` | 4 bytes | Advertised receive window in bytes. |
 | `seq_nr` | 2 bytes | 16-bit sequence number (increments monotonically per payload packet). |
 | `ack_nr` | 2 bytes | 16-bit sequence number of the last sequentially received packet. |
+
+### Header & Extension Security Validation
+`UtpHeader::decode` and extension parsing enforce strict BEP 29 bounds to prevent malformed-packet DoS:
+- **Protocol Version**: Rejects any packet whose `version != 1`.
+- **Chained Extension Cap**: Caps chained extension headers at `MAX_UTP_EXTENSIONS = 16` per packet to prevent extension-chain floods.
+- **SACK Length Validation**: Rejects SACK extension payloads whose length is `< 4` bytes or not a multiple of 4 (`len % 4 != 0`).
 
 ---
 
@@ -135,4 +150,4 @@ pub struct UtpPipelineMetrics {
 - [BEP 29 — uTorrent Transport Protocol](https://www.bittorrent.org/beps/bep_0029.html)
 - [RFC 6817 — Low Extra Delay Background Transport (LEDBAT)](https://www.rfc-editor.org/rfc/rfc6817)
 - [RFC 6298 — Computing TCP's Retransmission Timer](https://www.rfc-editor.org/rfc/rfc6298)
-- Source: [`library/src/network/utp.rs`](file:///c:/Projects/BitTorrent/library/src/network/utp.rs)
+- Source: [`library/src/network/utp/`](../library/src/network/utp/mod.rs)

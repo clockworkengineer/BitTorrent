@@ -2,7 +2,7 @@
 
 The BitTorrent library supports **Message Stream Encryption** (MSE), also known as **Protocol Encryption** (PE), to obfuscate peer-to-peer traffic and bypass ISP traffic shaping and deep-packet inspection (DPI) that throttles BitTorrent connections.
 
-The implementation lives in [`library/src/mse.rs`](file:///c:/Projects/BitTorrent/library/src/mse.rs) and is integrated into the session worker in [`session/worker.rs`](file:///c:/Projects/BitTorrent/library/src/session/worker.rs).
+The implementation lives in [`library/src/network/mse.rs`](../library/src/network/mse.rs) and is integrated into the session worker in [`library/src/session/worker.rs`](../library/src/session/worker.rs).
 
 ---
 
@@ -54,6 +54,13 @@ secret = remote_public_key^private_key mod P
 ```
 
 This is the Diffie-Hellman property: `G^(a*b) mod P = G^(b*a) mod P`.
+
+### Public Key Validation & Key Zeroization
+To defend against degenerate small-subgroup or trivial-secret attacks (e.g., peer sending `0`, `1`, or `P - 1`), `DiffieHellman` validates remote public keys before computing a shared secret:
+- **`DiffieHellman::validate_public_key(remote_pub)`**: Ensures `2 <= remote_pub <= PRIME - 2`.
+- **`DiffieHellman::compute_shared_secret_checked(remote_pub)`**: Returns `Result<u128, BitTorrentError>`, rejecting degenerate keys before modular exponentiation.
+- **Key Zeroization on `Drop`**: Both `DiffieHellman` (private key material) and `Rc4` (internal S-box state and indices) zeroize sensitive memory when dropped.
+- **Empty-Key `Rc4` Safety**: `Rc4::new(&[])` handles empty key slices safely without panicking or dividing by zero.
 
 ### Overflow-Safe Modular Exponentiation
 
@@ -165,5 +172,5 @@ The `PeerNetwork` transparently applies RC4 encryption/decryption to all subsequ
 ## References
 
 - [MSE/PE Specification](http://wiki.vuze.com/w/Message_Stream_Encryption)
-- [`mse.rs`](file:///c:/Projects/BitTorrent/library/src/mse.rs) — full source
-- [`peer_network.rs`](file:///c:/Projects/BitTorrent/library/src/peer_network.rs) — cipher integration
+- [`mse.rs`](../library/src/network/mse.rs) — full source
+- [`peer_network.rs`](../library/src/network/peer_network.rs) — cipher integration

@@ -249,6 +249,10 @@ pub struct SessionConfig {
 
     // Super-Seeding
     pub super_seeding: bool,
+
+    // Security & Egress Filtering
+    /// When true, blocks HTTP/WebSeed/tracker requests targeting private, loopback, or link-local IPs (SSRF defense).
+    pub block_private_tracker_ips: bool,
 }
 ```
 
@@ -441,3 +445,83 @@ impl MagnetUriBuilder {
     pub fn build(self) -> String;
 }
 ```
+
+---
+
+## 7. Security, Extensibility & SOLID Abstractions
+
+### 7.1 HTTP Client Range Fetching & WebSeed Parameters
+```rust
+pub trait HttpClient: Send + Sync {
+    fn get(&self, url: &str) -> Result<Vec<u8>, BitTorrentError>;
+
+    /// Fetches a byte range `[start, end]` from `url` (used by BEP 19 WebSeeds).
+    fn get_range(
+        &self,
+        url: &str,
+        start: u64,
+        end: u64,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, BitTorrentError>;
+}
+
+pub struct WebSeedDownloadParams<'a> {
+    pub url: &'a str,
+    pub torrent_name: &'a str,
+    pub files: &'a [FileInfo],
+    pub piece_length: u64,
+    pub piece_index: u32,
+    pub block_offset: u32,
+    pub block_length: u32,
+    pub timeout: Duration,
+    pub block_private_ips: bool,
+}
+
+/// Downloads a single block from a WebSeed mirror using an injected `HttpClient`.
+pub fn download_block_with_params(
+    client: &dyn HttpClient,
+    params: &WebSeedDownloadParams<'_>,
+) -> Result<Vec<u8>, BitTorrentError>;
+```
+
+### 7.2 Extensible BEP 10 Peer Extensions (`extension_handler`)
+```rust
+pub trait ExtensionHandler: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn default_local_id(&self) -> Option<u8> { None }
+    fn handle(
+        &self,
+        peer: &mut Peer,
+        payload: &[u8],
+        tc: &mut TorrentContext,
+        actions: &mut Vec<PeerAction>,
+    ) -> Result<(), BitTorrentError>;
+}
+
+pub struct ExtensionRegistry { /* ... */ }
+
+impl ExtensionRegistry {
+    pub fn new() -> Self;
+    pub fn with_defaults() -> Self; // Registers UtMetadataHandler, UtPexHandler, UtHolepunchHandler
+    pub fn register(&mut self, handler: Arc<dyn ExtensionHandler>);
+    pub fn get(&self, name: &str) -> Option<Arc<dyn ExtensionHandler>>;
+}
+
+/// Registers a custom BEP 10 extension handler globally for all peer connections.
+pub fn register_global_extension(handler: Arc<dyn ExtensionHandler>);
+```
+
+### 7.3 Security Hardening & Helper APIs
+- **MSE Diffie-Hellman Validation** (`network::mse::DiffieHellman`):
+  - `DiffieHellman::validate_public_key(remote_pub: u128) -> Result<(), BitTorrentError>` — verifies `2 <= remote_pub <= PRIME - 2`.
+  - `DiffieHellman::compute_shared_secret_checked(&self, remote_pub: u128) -> Result<u128, BitTorrentError>` — validates the peer's public key before computing the shared secret.
+- **Swarm IP Auto-Banning** (`core::swarm_manager::SwarmManager`):
+  - `SwarmManager::ban_ip(&mut self, ip: IpAddr)` and `SwarmManager::is_ip_banned(&self, ip: &IpAddr) -> bool` — tracks and rejects peers banned for protocol violations.
+- **DHT Per-IP Rate Limiting** (`network::dht::DhtRateLimiter`):
+  - Token-bucket rate limiter protecting Kademlia UDP handlers against amplification and flood attacks.
+- **SSRF / Private IP Egress Filtering** (`utils::util`):
+  - `is_private_or_loopback_ip(ip: &IpAddr) -> bool` — detects RFC 1918, loopback, link-local, unspecified, and IPv6 ULA/link-local addresses.
+  - `validate_public_http_url(url: &str) -> Result<(), BitTorrentError>` — enforces `http`/`https` schemes and rejects private or loopback target hosts.
+- **Bencode Dictionary Helpers** (`utils::bencode::BNode`):
+  - `BNode::dict_get_int<T>(&self, key: &[u8]) -> Option<T>` — extracts and converts integer dictionary entries safely.
+  - `BNode::dict_get_str(&self, key: &[u8]) -> Option<&str>` — extracts UTF-8 string dictionary entries without boilerplate.

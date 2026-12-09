@@ -90,7 +90,29 @@ sudo systemctl enable --now bt-daemon
 bt_webui --port 8080
 ```
 
+At startup, `bt_webui` prints a randomly generated 64-hex-character Bearer authentication token to stdout unless one is configured via `--auth-token` / `BT_WEBUI_TOKEN` or disabled with `--no-auth`.
+
+| Option / Env | Default | Description |
+| :--- | :--- | :--- |
+| `--host`, `-H <ipv4>` | `127.0.0.1` | IPv4 interface to bind. Defaults to loopback only. |
+| `--port`, `-p <port>` | `8080` | HTTP port for the Web UI and REST API. |
+| `--stream-port`, `-s <port>` | `8081` | Port of the daemon's embedded media streaming server. |
+| `--auth-token <token>` / `BT_WEBUI_TOKEN` | Random 64-hex token | Sets the Bearer authentication token required on `/api/*` endpoints. |
+| `--no-auth` | Disabled (`false`) | Explicitly disables Bearer token authentication (use only on trusted loopback setups). |
+
 Open `http://localhost:8080` in your web browser.
+
+### 3.2 Security & Authentication
+
+- **Bearer Token Auth (`bt_webui`)**: All `/api/*` endpoints require `Authorization: Bearer <token>` (or `?token=<token>` for SSE/media requests), verified using constant-time comparison. Pass `--auth-token <token>` or set `BT_WEBUI_TOKEN` for deterministic automation, or pass `--no-auth` to opt out.
+- **DNS Rebinding, CSRF & Clickjacking Protection**: `bt_webui` validates `Host` and `Origin` headers, sets `X-Frame-Options: DENY`, and validates that `:hash` route parameters are canonical 40- or 64-character hexadecimal info-hashes.
+- **IPC Isolation (`bt_daemon`)**:
+  - **Unix**: Domain socket permissions are restricted to `0o600` (owner read/write only).
+  - **Windows**: Named pipes are created with `PIPE_REJECT_REMOTE_CLIENTS` and an owner-only SDDL DACL (`D:P(A;;GA;;;OW)(A;;GA;;;SY)`).
+  - **Bounds**: IPC message frames are capped at **64 KiB**, and concurrent IPC connections are capped at **32**.
+- **Loopback Streaming & Confined Deletion**: The daemon's embedded HTTP streaming server binds to `127.0.0.1` with a **32-stream** concurrency cap. Removing a torrent with `?purge=true` (`delete_data`) canonicalizes every file path and refuses to unlink anything outside the torrent's download root.
+
+For the full threat model and CVE mitigation matrix, see [`SECURITY-ARCHITECTURE.md`](SECURITY-ARCHITECTURE.md).
 
 ---
 
