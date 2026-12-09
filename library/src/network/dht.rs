@@ -40,7 +40,48 @@ use std::sync::{
     mpsc::{Sender, channel},
 };
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Per-IP sliding-window query rate limiter to mitigate DHT UDP query flooding and amplification.
+pub struct DhtRateLimiter {
+    window: Duration,
+    max_queries_per_window: usize,
+    max_tracked_ips: usize,
+    counters: std::collections::HashMap<std::net::IpAddr, (Instant, usize)>,
+}
+
+impl DhtRateLimiter {
+    pub fn new(window: Duration, max_queries_per_window: usize) -> Self {
+        Self {
+            window,
+            max_queries_per_window,
+            max_tracked_ips: 10_000,
+            counters: std::collections::HashMap::new(),
+        }
+    }
+
+    /// Returns `true` if a query from `ip` is permitted within the rate limit, `false` if throttled.
+    pub fn allow(&mut self, ip: std::net::IpAddr) -> bool {
+        let now = Instant::now();
+        if self.counters.len() >= self.max_tracked_ips && !self.counters.contains_key(&ip) {
+            let win = self.window;
+            self.counters.retain(|_, (ts, _)| now.duration_since(*ts) < win);
+            if self.counters.len() >= self.max_tracked_ips {
+                return false;
+            }
+        }
+        let entry = self.counters.entry(ip).or_insert((now, 0));
+        if now.duration_since(entry.0) >= self.window {
+            *entry = (now, 1);
+            true
+        } else if entry.1 < self.max_queries_per_window {
+            entry.1 += 1;
+            true
+        } else {
+            false
+        }
+    }
+}
 
 pub type NodeId = [u8; 20];
 
@@ -218,6 +259,7 @@ impl Dht {
 
         thread::spawn(move || {
             let mut buf = vec![0u8; 2048];
+            let mut rate_limiter = DhtRateLimiter::new(Duration::from_secs(1), 20);
             while *running.lock_safe() {
                 match socket.recv_from(&mut buf) {
                     Ok((n, src_addr)) => {
@@ -231,6 +273,9 @@ impl Dht {
                                     continue;
                                 }
                                 if y == b"q" {
+                                    if !rate_limiter.allow(src_addr.ip()) {
+                                        continue;
+                                    }
                                     // Handle incoming query requests
                                     let query = bnode.dict_get(b"q").and_then(|n| n.as_string());
                                     let args = bnode.dict_get(b"a");

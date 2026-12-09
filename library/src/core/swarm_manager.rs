@@ -24,6 +24,8 @@ pub struct SwarmManager {
     pub maximum_swarm_size: usize,
     /// Malicious or protocol-violating peer scores indexed by peer IP.
     pub bad_peer_scores: Mutex<HashMap<String, usize>>,
+    /// Temporarily banned peer IPs mapped to ban expiry timestamp.
+    pub banned_ips: Mutex<HashMap<String, std::time::Instant>>,
     /// BEP 16 super-seeding distribution and piece suggestion state.
     pub super_seeding: SuperSeedingState,
     /// Queue of disconnected peers ready to be advertised in outgoing PEX messages.
@@ -39,14 +41,18 @@ impl SwarmManager {
             peer_swarm: Arc::new(RwLock::new(HashMap::new())),
             maximum_swarm_size,
             bad_peer_scores: Mutex::new(HashMap::new()),
+            banned_ips: Mutex::new(HashMap::new()),
             super_seeding: SuperSeedingState::default(),
             pex_dropped_peers: Mutex::new(Vec::new()),
             latency_profiler: Mutex::new(SwarmLatencyProfiler::new()),
         }
     }
 
-    /// Attempts to insert an active peer into the swarm. Returns `false` if the swarm is full.
+    /// Attempts to insert an active peer into the swarm. Returns `false` if the peer is banned or the swarm is full.
     pub fn insert_peer(&self, ip: String, peer: Arc<Mutex<Peer>>) -> bool {
+        if self.is_ip_banned(&ip) {
+            return false;
+        }
         let mut swarm = self.peer_swarm.write_safe();
         if swarm.len() >= self.maximum_swarm_size && !swarm.contains_key(&ip) {
             return false;
@@ -79,12 +85,52 @@ impl SwarmManager {
         swarm.len()
     }
 
+    /// Temporarily bans an IP address from joining the swarm for `duration`.
+    pub fn ban_ip(&self, ip: &str, duration: std::time::Duration) {
+        const MAX_BANNED_IPS: usize = 10_000;
+        let now = std::time::Instant::now();
+        let mut banned = self.banned_ips.lock_safe();
+        if banned.len() >= MAX_BANNED_IPS {
+            banned.retain(|_, expiry| *expiry > now);
+            if banned.len() >= MAX_BANNED_IPS {
+                return;
+            }
+        }
+        banned.insert(ip.to_string(), now + duration);
+    }
+
+    /// Returns `true` if `ip` is currently banned from the swarm.
+    pub fn is_ip_banned(&self, ip: &str) -> bool {
+        let now = std::time::Instant::now();
+        let mut banned = self.banned_ips.lock_safe();
+        match banned.get(ip) {
+            Some(&expiry) if expiry > now => true,
+            Some(_) => {
+                banned.remove(ip);
+                false
+            }
+            None => false,
+        }
+    }
+
     /// Records a protocol violation score for an offending peer and returns their updated penalty count.
+    /// Automatically bans the IP for 15 minutes once strikes reach 5.
     pub fn record_bad_peer(&self, ip: &str) -> usize {
-        let mut scores = self.bad_peer_scores.lock_safe();
-        let entry = scores.entry(ip.to_string()).or_insert(0);
-        *entry += 1;
-        *entry
+        const MAX_TRACKED_SCORES: usize = 10_000;
+        const AUTO_BAN_THRESHOLD: usize = 5;
+        let new_score = {
+            let mut scores = self.bad_peer_scores.lock_safe();
+            if !scores.contains_key(ip) && scores.len() >= MAX_TRACKED_SCORES {
+                return AUTO_BAN_THRESHOLD;
+            }
+            let entry = scores.entry(ip.to_string()).or_insert(0);
+            *entry = entry.saturating_add(1);
+            *entry
+        };
+        if new_score >= AUTO_BAN_THRESHOLD {
+            self.ban_ip(ip, std::time::Duration::from_secs(15 * 60));
+        }
+        new_score
     }
 
     /// Checks if a peer has exceeded the bad peer infraction threshold.
@@ -93,12 +139,14 @@ impl SwarmManager {
         scores.get(ip).copied().unwrap_or(0) >= threshold
     }
 
-    /// Clears all connected peers and reputation scores.
+    /// Clears all connected peers, reputation scores, and bans.
     pub fn clear(&self) {
         let mut swarm = self.peer_swarm.write_safe();
         swarm.clear();
         let mut scores = self.bad_peer_scores.lock_safe();
         scores.clear();
+        let mut banned = self.banned_ips.lock_safe();
+        banned.clear();
     }
 
     /// Enqueues a peer to be broadcasted as dropped in the next BEP 11 PEX frame.

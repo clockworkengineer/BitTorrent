@@ -100,6 +100,8 @@ pub struct SessionConfig {
     pub webseed_max_cooldown_secs: u64,
     /// WebSeed HTTP request timeout in seconds (default: 15).
     pub webseed_timeout_secs: u64,
+    /// When `true`, blocks outbound HTTP tracker and WebSeed requests to loopback/private/link-local IPs (SSRF guard, default: false).
+    pub block_private_tracker_ips: bool,
 }
 
 pub trait ChokingStrategy: Send + Sync {
@@ -205,6 +207,7 @@ impl Default for SessionConfig {
             webseed_base_cooldown_secs: 10,
             webseed_max_cooldown_secs: 300,
             webseed_timeout_secs: 15,
+            block_private_tracker_ips: false,
         }
     }
 }

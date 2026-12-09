@@ -458,6 +458,90 @@ impl<T> RwLockExt<T> for std::sync::RwLock<T> {
     }
 }
 
+/// Returns `true` if `ip` is loopback, RFC 1918 private, link-local (including cloud metadata
+/// `169.254.169.254`), CGNAT (`100.64.0.0/10`), multicast, broadcast, or unspecified.
+#[cfg(feature = "std")]
+pub fn is_private_or_loopback_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            let is_cgnat = octets[0] == 100 && (octets[1] & 0xC0) == 64;
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_unspecified()
+                || v4.is_documentation()
+                || is_cgnat
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_private_or_loopback_ip(std::net::IpAddr::V4(v4));
+            }
+            let segs = v6.segments();
+            let is_ula = (segs[0] & 0xFE00) == 0xFC00;
+            let is_link_local = (segs[0] & 0xFFC0) == 0xFE80;
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || is_ula
+                || is_link_local
+        }
+    }
+}
+
+/// Validates that an HTTP/HTTPS URL resolves only to public IP addresses (SSRF egress guard).
+#[cfg(feature = "std")]
+pub fn validate_public_http_url(raw_url: &str) -> Result<(), crate::error::BitTorrentError> {
+    let parsed = url::Url::parse(raw_url)
+        .map_err(|e| crate::error::BitTorrentError::Parse(e.to_string()))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(crate::error::BitTorrentError::Parse(
+            "URL must use http:// or https:// scheme".into(),
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| crate::error::BitTorrentError::Parse("URL missing host".into()))?;
+    if host.eq_ignore_ascii_case("localhost") || host.ends_with(".localhost") {
+        return Err(crate::error::BitTorrentError::Parse(
+            "SSRF guard: loopback host rejected".into(),
+        ));
+    }
+    if let Ok(ip) = host.trim_matches(['[', ']'].as_ref()).parse::<std::net::IpAddr>() {
+        if is_private_or_loopback_ip(ip) {
+            return Err(crate::error::BitTorrentError::Parse(alloc::format!(
+                "SSRF guard: private/loopback IP rejected: {}",
+                ip
+            )));
+        }
+        return Ok(());
+    }
+    let port = parsed.port_or_known_default().unwrap_or(80);
+    use std::net::ToSocketAddrs;
+    let addrs = (host, port)
+        .to_socket_addrs()
+        .map_err(crate::error::BitTorrentError::Io)?;
+    let mut saw_any = false;
+    for addr in addrs {
+        saw_any = true;
+        if is_private_or_loopback_ip(addr.ip()) {
+            return Err(crate::error::BitTorrentError::Parse(alloc::format!(
+                "SSRF guard: host '{}' resolved to private/loopback IP {}",
+                host,
+                addr.ip()
+            )));
+        }
+    }
+    if !saw_any {
+        return Err(crate::error::BitTorrentError::Parse(
+            "SSRF guard: host did not resolve to any IP".into(),
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

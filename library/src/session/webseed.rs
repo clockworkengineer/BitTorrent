@@ -139,11 +139,18 @@ fn download_block_from_webseed(
     length: u32,
     timeout_secs: u64,
 ) -> Result<Vec<u8>, BitTorrentError> {
-    let (files, is_multi_file) = {
+    let (files, is_multi_file, block_private) = {
         let ctx = context.lock_safe();
         let multi = ctx.files_to_download.len() > 1;
-        (ctx.files_to_download.clone(), multi)
+        (
+            ctx.files_to_download.clone(),
+            multi,
+            ctx.config.block_private_tracker_ips,
+        )
     };
+    if block_private {
+        crate::utils::util::validate_public_http_url(web_seed_url)?;
+    }
 
     let mut block_data = Vec::with_capacity(length as usize);
     let mut current_offset = global_offset;

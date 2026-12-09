@@ -170,3 +170,27 @@ fn test_fuzz_handshake_malformed_and_truncated() {
         assert!(res.is_err(), "Malformed handshake must be rejected safely");
     }
 }
+
+#[test]
+fn test_fuzz_additional_protocol_parsers_no_panic() {
+    use bittorrent_rs::MetaInfoFile;
+    use bittorrent_rs::network::holepunch::HolepunchMessage;
+    use bittorrent_rs::network::pex::PexMessage;
+    use bittorrent_rs::network::utp::UtpHeader;
+    use bittorrent_rs::storage::fast_resume::FastResumeData;
+
+    let mut rng = FuzzRng::new(0xCAFEBABE);
+    let info_hash = [0xAAu8; 20];
+
+    for _ in 0..5_000 {
+        let len = (rng.next_u64() % 256) as usize;
+        let payload = rng.gen_bytes(len);
+
+        let mut meta = MetaInfoFile::from_bytes(&payload);
+        let _ = meta.parse();
+        let _ = UtpHeader::decode(&payload);
+        let _ = PexMessage::decode(&payload, &info_hash);
+        let _ = HolepunchMessage::decode(&payload);
+        let _ = FastResumeData::from_bencode(&payload);
+    }
+}

@@ -32,6 +32,42 @@ fn is_valid_info_hash(hash: &str) -> bool {
     (hash.len() == 40 || hash.len() == 64) && hash.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Constant-time byte-slice equality check to prevent timing side-channels on auth tokens.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Generates a cryptographically random 32-byte (64-hex-char) startup auth token.
+fn generate_auth_token() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    let mut hex = String::with_capacity(64);
+    for b in bytes {
+        hex.push_str(&format!("{:02x}", b));
+    }
+    hex
+}
+
+fn extract_query_token(query: Option<&str>) -> Option<&str> {
+    let q = query?;
+    for pair in q.split('&') {
+        if let Some(val) = pair.strip_prefix("token=") {
+            if !val.is_empty() {
+                return Some(val);
+            }
+        }
+    }
+    None
+}
+
 fn execute_ipc(msg: IpcMessage) -> Result<IpcReply, String> {
     IpcClient::send("bt-daemon", &msg)
 }
@@ -345,9 +381,12 @@ async fn security_headers_and_host_guard(
                 .get(header::AUTHORIZATION)
                 .and_then(|v| v.to_str().ok())
                 .and_then(|s| s.strip_prefix("Bearer "))
-                .map(|t| t == expected_token.as_str())
+                .map(|t| constant_time_eq(t.as_bytes(), expected_token.as_bytes()))
                 .unwrap_or(false);
-            if !auth_header_ok {
+            let query_token_ok = extract_query_token(req.uri().query())
+                .map(|t| constant_time_eq(t.as_bytes(), expected_token.as_bytes()))
+                .unwrap_or(false);
+            if !auth_header_ok && !query_token_ok {
                 return (StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
             }
         }
@@ -368,6 +407,7 @@ async fn main() {
     let mut host = [127, 0, 0, 1];
     let mut port = 8080;
     let mut stream_port = 8081;
+    let mut no_auth = false;
     let mut auth_token: Option<String> = std::env::var("BT_WEBUI_TOKEN")
         .ok()
         .filter(|s| !s.is_empty());
@@ -396,9 +436,20 @@ async fn main() {
                 auth_token = Some(args[i + 1].clone());
             }
             i += 2;
+        } else if args[i] == "--no-auth" {
+            no_auth = true;
+            i += 1;
         } else {
             i += 1;
         }
+    }
+
+    if no_auth {
+        auth_token = None;
+    } else if auth_token.is_none() {
+        let generated = generate_auth_token();
+        println!("WebUI Auth Token (Bearer): {}", generated);
+        auth_token = Some(generated);
     }
 
     let notify = Arc::new(tokio::sync::Notify::new());
@@ -454,4 +505,27 @@ async fn main() {
 
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
     axum::serve(listener, app).await.unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_hardening_webui_auth_token_and_infohash_validation() {
+        let t1 = generate_auth_token();
+        let t2 = generate_auth_token();
+        assert_eq!(t1.len(), 64);
+        assert_ne!(t1, t2);
+        assert!(constant_time_eq(t1.as_bytes(), t1.as_bytes()));
+        assert!(!constant_time_eq(t1.as_bytes(), t2.as_bytes()));
+        assert!(!constant_time_eq(b"short", b"longer"));
+
+        assert_eq!(extract_query_token(Some("foo=1&token=abc123&bar=2")), Some("abc123"));
+        assert_eq!(extract_query_token(Some("token=")), None);
+
+        assert!(is_valid_info_hash("0123456789abcdef0123456789abcdef01234567"));
+        assert!(!is_valid_info_hash("../evil"));
+        assert!(!is_valid_info_hash("0123456789abcdef\r\nLocation: http://evil.com"));
+    }
 }

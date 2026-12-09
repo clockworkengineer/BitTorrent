@@ -456,6 +456,7 @@ name = "bt_webui"
 version = "0.3.0"
 dependencies = [
  "axum",
+ "rand",
  "serde",
  "serde_json",
  "tokio",

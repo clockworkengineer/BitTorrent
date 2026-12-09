@@ -93,7 +93,13 @@ impl IpcServer {
 #[cfg(windows)]
 use std::ptr;
 #[cfg(windows)]
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, LocalFree};
+#[cfg(windows)]
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+#[cfg(windows)]
+use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{PIPE_ACCESS_DUPLEX, ReadFile, WriteFile};
 #[cfg(windows)]
@@ -122,6 +128,40 @@ impl IpcServer {
     {
         let handler = std::sync::Arc::new(handler);
         let active_clients = std::sync::Arc::new(AtomicUsize::new(0));
+
+        // Build a restricted owner-only DACL via SDDL: Owner + LocalSystem only (blocks other local users)
+        let sddl: Vec<u16> = "D:(A;;GA;;;OW)(A;;GA;;;SY)\0".encode_utf16().collect();
+        let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
+        let sd_ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                ptr::null_mut(),
+            )
+        };
+        struct SecurityDescGuard(PSECURITY_DESCRIPTOR);
+        impl Drop for SecurityDescGuard {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    unsafe {
+                        LocalFree(self.0);
+                    }
+                }
+            }
+        }
+        let _sd_guard = SecurityDescGuard(sd);
+        let sa = if sd_ok != 0 && !sd.is_null() {
+            Some(SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: sd,
+                bInheritHandle: 0,
+            })
+        } else {
+            None
+        };
+        let sa_ptr = sa.as_ref().map(|s| s as *const SECURITY_ATTRIBUTES).unwrap_or(ptr::null());
+
         loop {
             let pipe = unsafe {
                 CreateNamedPipeW(
@@ -132,7 +172,7 @@ impl IpcServer {
                     4096, // out buffer
                     4096, // in buffer
                     0,    // default timeout
-                    ptr::null(),
+                    sa_ptr,
                 )
             };
 
