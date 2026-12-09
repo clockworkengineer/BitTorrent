@@ -9,19 +9,24 @@ use std::sync::Arc;
 use bittorrent_rs::TorrentSession;
 use torrent_client_shared::{SessionState, TorrentStatusInfo};
 
-use crate::repository::{DaemonState, DaemonStateRepository, SavedTorrent};
+use crate::repository::{DaemonState, DaemonStateRepository, SavedTorrent, StateRepository};
 use crate::session_pool::TorrentSessionPool;
 
 /// Core coordinator managing torrent sessions and persisting daemon state.
 pub struct Engine {
     pub download_dir: String,
     pub pool: TorrentSessionPool,
-    pub repository: DaemonStateRepository,
+    pub repository: Arc<dyn StateRepository>,
 }
 
 impl Engine {
-    /// Creates a new `Engine` with the given repository and default download directory.
+    /// Creates a new `Engine` with the given file-backed repository and default download directory.
     pub fn new(repository: DaemonStateRepository, download_dir: String) -> Self {
+        Self::with_repository(Arc::new(repository), download_dir)
+    }
+
+    /// Creates a new `Engine` with an injected [`StateRepository`] abstraction (DIP).
+    pub fn with_repository(repository: Arc<dyn StateRepository>, download_dir: String) -> Self {
         Self {
             download_dir,
             pool: TorrentSessionPool::new(),

@@ -132,6 +132,14 @@ pub fn start_webseed_loop(
     })
 }
 
+/// Segregated parameter bundle for WebSeed block downloads (ISP & DIP).
+pub struct WebSeedDownloadParams<'a> {
+    pub files: &'a [crate::metainfo::FileDetails],
+    pub http_client: &'a dyn crate::io_traits::HttpClient,
+    pub block_private_ips: bool,
+    pub timeout_secs: u64,
+}
+
 fn download_block_from_webseed(
     context: &Mutex<TorrentContext>,
     web_seed_url: &str,
@@ -139,43 +147,60 @@ fn download_block_from_webseed(
     length: u32,
     timeout_secs: u64,
 ) -> Result<Vec<u8>, BitTorrentError> {
-    let (files, is_multi_file, block_private) = {
+    let (files, http_client, block_private_ips) = {
         let ctx = context.lock_safe();
-        let multi = ctx.files_to_download.len() > 1;
         (
             ctx.files_to_download.clone(),
-            multi,
+            ctx.config.http_client.clone(),
             ctx.config.block_private_tracker_ips,
         )
     };
-    if block_private {
+    let params = WebSeedDownloadParams {
+        files: &files,
+        http_client: &*http_client,
+        block_private_ips,
+        timeout_secs,
+    };
+    download_block_with_params(&params, web_seed_url, global_offset, length)
+}
+
+/// Downloads a contiguous block across one or more files from a BEP 19 WebSeed mirror
+/// using an injected [`HttpClient`](crate::io_traits::HttpClient) (DIP & ISP).
+pub fn download_block_with_params(
+    params: &WebSeedDownloadParams<'_>,
+    web_seed_url: &str,
+    global_offset: u64,
+    length: u32,
+) -> Result<Vec<u8>, BitTorrentError> {
+    if params.block_private_ips {
         crate::utils::util::validate_public_http_url(web_seed_url)?;
     }
 
+    let is_multi_file = params.files.len() > 1;
     let mut block_data = Vec::with_capacity(length as usize);
     let mut current_offset = global_offset;
     let mut remaining = length;
 
-    for file in &files {
+    for file in params.files {
         if remaining == 0 {
             break;
         }
         let file_start = file.offset;
-        let file_end = file.offset + file.length;
+        let file_end = file.offset.saturating_add(file.length);
 
         if current_offset >= file_start && current_offset < file_end {
             let file_segment_len =
                 std::cmp::min(remaining as u64, file_end - current_offset) as u32;
             let file_offset = current_offset - file_start;
 
-            // Use pre-computed torrent-relative path (e.g. "Sintel/Sintel.mp4").
             let segment_data = download_segment(
+                params.http_client,
                 web_seed_url,
                 &file.torrent_path,
                 is_multi_file,
                 file_offset,
                 file_segment_len,
-                timeout_secs,
+                params.timeout_secs,
             )?;
             block_data.extend_from_slice(&segment_data);
 
@@ -196,6 +221,7 @@ fn download_block_from_webseed(
 }
 
 fn download_segment(
+    http_client: &dyn crate::io_traits::HttpClient,
     web_seed_url: &str,
     rel_path: &str,
     is_multi_file: bool,
@@ -212,30 +238,20 @@ fn download_segment(
     }
 
     let target_url = if is_multi_file {
-        // BEP 19: base URL + '/' + relative path (no leading slash)
         let base = web_seed_url.trim_end_matches('/');
         let path = rel_path.trim_start_matches('/');
         format!("{}/{}", base, path)
     } else {
-        // Single-file: use the web-seed URL directly (it IS the file URL)
         web_seed_url.to_string()
     };
 
-    let response = ureq::get(&target_url)
-        .timeout(Duration::from_secs(timeout_secs.max(1)))
-        .set(
-            "Range",
-            &format!("bytes={}-{}", file_offset, file_offset + length as u64 - 1),
-        )
-        .call()
-        .map_err(|e| {
-            BitTorrentError::Parse(format!("WebSeed HTTP error: {}: {}", target_url, e))
-        })?;
-
-    let mut data = Vec::with_capacity(length as usize);
-    // Bound read to `length + 1` bytes to prevent OOM if a rogue WebSeed ignores Range headers
-    let mut limited = std::io::Read::take(response.into_reader(), length as u64 + 1);
-    std::io::Read::read_to_end(&mut limited, &mut data)?;
+    let data = http_client.get_range(
+        &target_url,
+        file_offset,
+        file_offset + length as u64 - 1,
+        Duration::from_secs(timeout_secs.max(1)),
+        length as usize,
+    )?;
 
     if data.len() != length as usize {
         return Err(BitTorrentError::Parse(format!(

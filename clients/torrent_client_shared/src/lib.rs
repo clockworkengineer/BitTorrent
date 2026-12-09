@@ -3,7 +3,7 @@ use bittorrent_rs::internals::TorrentContext;
 use std::sync::mpsc;
 
 pub mod ipc;
-pub use ipc::IpcClient;
+pub use ipc::{DaemonClient, IpcClient, IpcDaemonClient};
 
 pub mod media;
 pub use media::{detect_mime_type, find_primary_media_file, is_media_filename};

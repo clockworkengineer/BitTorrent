@@ -481,11 +481,34 @@ pub trait SocketFactory: Send + Sync + std::fmt::Debug {
     fn connect(&self, ip: &str, port: u16) -> Result<alloc::sync::Arc<Socket>, BitTorrentError>;
 }
 
-/// A hardware-agnostic HTTP client trait.
+/// A hardware-agnostic HTTP client trait (DIP).
 #[cfg(all(feature = "std", feature = "http-tracker"))]
 pub trait HttpClient: Send + Sync + std::fmt::Debug {
     /// Performs an HTTP GET request to the target URL, returning the response body bytes.
     fn get(&self, url: &str) -> Result<alloc::vec::Vec<u8>, BitTorrentError>;
+
+    /// Performs an HTTP byte-range GET request (`Range: bytes=start-end_inclusive`),
+    /// capping the response body at `max_bytes` to prevent OOM DoS.
+    fn get_range(
+        &self,
+        url: &str,
+        start: u64,
+        end_inclusive: u64,
+        _timeout: std::time::Duration,
+        max_bytes: usize,
+    ) -> Result<alloc::vec::Vec<u8>, BitTorrentError> {
+        let full = self.get(url)?;
+        let s = start as usize;
+        let e = (end_inclusive as usize).saturating_add(1).min(full.len());
+        if s >= full.len() || e < s {
+            return Err(BitTorrentError::Parse("HTTP range out of bounds".into()));
+        }
+        let slice = &full[s..e];
+        if slice.len() > max_bytes {
+            return Err(BitTorrentError::MessageTooLarge(slice.len()));
+        }
+        Ok(slice.to_vec())
+    }
 }
 
 /// Default HTTP client implementation using `ureq`.
@@ -518,5 +541,34 @@ impl HttpClient for UreqHttpClient {
             return Err(BitTorrentError::MessageTooLarge(body.len()));
         }
         Ok(body)
+    }
+
+    fn get_range(
+        &self,
+        url: &str,
+        start: u64,
+        end_inclusive: u64,
+        timeout: std::time::Duration,
+        max_bytes: usize,
+    ) -> Result<alloc::vec::Vec<u8>, BitTorrentError> {
+        let lower = url.to_ascii_lowercase();
+        if !lower.starts_with("http://") && !lower.starts_with("https://") {
+            return Err(BitTorrentError::Parse(alloc::format!(
+                "HTTP range URL must use http:// or https:// scheme: {}",
+                url
+            )));
+        }
+        let response = ureq::get(url)
+            .timeout(timeout.max(std::time::Duration::from_secs(1)))
+            .set("Range", &alloc::format!("bytes={}-{}", start, end_inclusive))
+            .call()
+            .map_err(|e| BitTorrentError::Parse(alloc::format!("HTTP range error: {}: {}", url, e)))?;
+        let mut data = alloc::vec::Vec::with_capacity(max_bytes);
+        let mut limited = std::io::Read::take(response.into_reader(), max_bytes as u64 + 1);
+        std::io::Read::read_to_end(&mut limited, &mut data)?;
+        if data.len() > max_bytes {
+            return Err(BitTorrentError::MessageTooLarge(data.len()));
+        }
+        Ok(data)
     }
 }

@@ -22,10 +22,65 @@ pub struct SavedTorrent {
     pub fast_resume_file: Option<String>,
 }
 
+/// Persistence abstraction for daemon state snapshots (DIP).
+pub trait StateRepository: Send + Sync {
+    /// Loads the saved daemon state, returning default if absent.
+    fn load(&self) -> Result<DaemonState, std::io::Error>;
+    /// Persists the daemon state snapshot.
+    fn save(&self, state: &DaemonState) -> Result<(), std::io::Error>;
+    /// Computes the dedicated fast-resume file path for a specific torrent info-hash.
+    fn fast_resume_path_for_hash(&self, info_hash: &str) -> PathBuf;
+}
+
+/// In-memory `StateRepository` implementation for isolated unit testing without disk I/O.
+#[derive(Debug, Default)]
+pub struct InMemoryStateRepository {
+    state: std::sync::Mutex<DaemonState>,
+    base_dir: PathBuf,
+}
+
+impl InMemoryStateRepository {
+    pub fn new(base_dir: PathBuf) -> Self {
+        Self {
+            state: std::sync::Mutex::new(DaemonState::default()),
+            base_dir,
+        }
+    }
+}
+
+impl StateRepository for InMemoryStateRepository {
+    fn load(&self) -> Result<DaemonState, std::io::Error> {
+        Ok(self.state.lock().unwrap_or_else(|e| e.into_inner()).clone())
+    }
+
+    fn save(&self, state: &DaemonState) -> Result<(), std::io::Error> {
+        *self.state.lock().unwrap_or_else(|e| e.into_inner()) = state.clone();
+        Ok(())
+    }
+
+    fn fast_resume_path_for_hash(&self, info_hash: &str) -> PathBuf {
+        self.base_dir.join(format!("{}.fastresume", info_hash))
+    }
+}
+
 /// Repository responsible for loading and persisting daemon state files (SRP).
 #[derive(Debug, Clone)]
 pub struct DaemonStateRepository {
     state_file: PathBuf,
+}
+
+impl StateRepository for DaemonStateRepository {
+    fn load(&self) -> Result<DaemonState, std::io::Error> {
+        DaemonStateRepository::load(self)
+    }
+
+    fn save(&self, state: &DaemonState) -> Result<(), std::io::Error> {
+        DaemonStateRepository::save(self, state)
+    }
+
+    fn fast_resume_path_for_hash(&self, info_hash: &str) -> PathBuf {
+        DaemonStateRepository::fast_resume_path_for_hash(self, info_hash)
+    }
 }
 
 impl DaemonStateRepository {

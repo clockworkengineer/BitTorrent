@@ -4,6 +4,8 @@ pub mod announcer;
 pub mod announcer_registry;
 #[cfg(all(feature = "std", feature = "dht"))]
 pub mod dht;
+#[cfg(feature = "std")]
+pub mod extension_handler;
 pub mod holepunch;
 #[cfg(feature = "std")]
 pub mod host;

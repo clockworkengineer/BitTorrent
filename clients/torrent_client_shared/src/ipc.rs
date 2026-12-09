@@ -5,6 +5,33 @@
 
 use crate::{IpcMessage, IpcReply};
 
+/// Abstraction for sending IPC commands to a BitTorrent daemon (DIP).
+pub trait DaemonClient: Send + Sync {
+    /// Sends an [`IpcMessage`] and returns the daemon's [`IpcReply`].
+    fn send(&self, msg: &IpcMessage) -> Result<IpcReply, String>;
+}
+
+/// Default IPC transport implementation communicating over a named Unix socket or Windows Named Pipe.
+#[derive(Debug, Clone)]
+pub struct IpcDaemonClient {
+    socket_name: String,
+}
+
+impl IpcDaemonClient {
+    /// Creates a new `IpcDaemonClient` targeting `socket_name` (e.g. `"bt-daemon"`).
+    pub fn new(socket_name: impl Into<String>) -> Self {
+        Self {
+            socket_name: socket_name.into(),
+        }
+    }
+}
+
+impl DaemonClient for IpcDaemonClient {
+    fn send(&self, msg: &IpcMessage) -> Result<IpcReply, String> {
+        IpcClient::send(&self.socket_name, msg)
+    }
+}
+
 /// A client for communicating with the BitTorrent background daemon.
 pub struct IpcClient;
 
