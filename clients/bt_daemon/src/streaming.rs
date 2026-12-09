@@ -5,13 +5,16 @@
 
 use std::io::{BufReader, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use torrent_client_shared::{
-    FileInfo, find_primary_media_file, is_media_filename, read_http_request,
+    FileInfo, find_primary_media_file, is_allowed_local_host, is_media_filename, read_http_request,
     send_cors_preflight_response, send_http_error, serve_http_range_stream,
 };
+
+const MAX_CONCURRENT_STREAMS: usize = 32;
 
 use crate::engine::Engine;
 use crate::session_pool::info_hash_hex;
@@ -28,6 +31,13 @@ pub fn handle_stream_client(mut stream: TcpStream, engine: Arc<Mutex<Engine>>) {
         Ok(Some(r)) => r,
         _ => return,
     };
+
+    if let Some(ref host) = req.host_header {
+        if !is_allowed_local_host(host) {
+            let _ = send_http_error(&mut stream, 403, "Forbidden", "Forbidden: invalid Host header");
+            return;
+        }
+    }
 
     if req.method == "OPTIONS" {
         let _ = send_cors_preflight_response(&mut stream);
@@ -91,7 +101,7 @@ pub fn handle_stream_client(mut stream: TcpStream, engine: Arc<Mutex<Engine>>) {
             let response = format!(
                 "HTTP/1.1 200 OK\r\n\
 Content-Type: application/json\r\n\
-Access-Control-Allow-Origin: *\r\n\
+X-Content-Type-Options: nosniff\r\n\
 Content-Length: {}\r\n\r\n{}",
                 json.len(),
                 json
@@ -182,9 +192,28 @@ pub fn start_stream_server(engine: Arc<Mutex<Engine>>, port: u16) {
             }
         };
 
-        for tcp_stream in listener.incoming().flatten() {
+        let active_streams = Arc::new(AtomicUsize::new(0));
+        for mut tcp_stream in listener.incoming().flatten() {
+            if active_streams.load(Ordering::Relaxed) >= MAX_CONCURRENT_STREAMS {
+                let _ = send_http_error(
+                    &mut tcp_stream,
+                    503,
+                    "Service Unavailable",
+                    "Too many concurrent streams",
+                );
+                continue;
+            }
+            active_streams.fetch_add(1, Ordering::Relaxed);
+            let active_clone = active_streams.clone();
             let eng = engine.clone();
             std::thread::spawn(move || {
+                struct StreamGuard(Arc<AtomicUsize>);
+                impl Drop for StreamGuard {
+                    fn drop(&mut self) {
+                        self.0.fetch_sub(1, Ordering::Relaxed);
+                    }
+                }
+                let _guard = StreamGuard(active_clone);
                 handle_stream_client(tcp_stream, eng);
             });
         }

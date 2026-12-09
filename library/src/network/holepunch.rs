@@ -225,6 +225,16 @@ impl HolepunchMessage {
         );
         let err_code = HolepunchErrorCode::try_from_u32(err_code_raw)?;
 
+        if endpoint.port() == 0
+            || endpoint.ip().is_unspecified()
+            || endpoint.ip().is_multicast()
+        {
+            return Err(BitTorrentError::Parse(
+                "Invalid endpoint in ut_holepunch message (port 0, unspecified, or multicast)"
+                    .into(),
+            ));
+        }
+
         Ok(Self {
             msg_type,
             endpoint,

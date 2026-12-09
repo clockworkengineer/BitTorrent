@@ -87,6 +87,7 @@
 //! ```
 
 #![cfg_attr(not(feature = "std"), no_std)]
+#![deny(unsafe_code)]
 #![warn(missing_docs)]
 #![allow(
     clippy::collapsible_if,

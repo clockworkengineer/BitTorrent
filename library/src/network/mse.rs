@@ -75,6 +75,16 @@ impl Rc4 {
     }
 }
 
+impl Drop for Rc4 {
+    fn drop(&mut self) {
+        self.state.fill(0);
+        self.i = 0;
+        self.j = 0;
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+use crate::error::BitTorrentError;
 use crypto_bigint::modular::runtime_mod::{DynResidue, DynResidueParams};
 use crypto_bigint::{Encoding, U768};
 use rand::rngs::StdRng;
@@ -128,6 +138,29 @@ impl DiffieHellman {
         }
     }
 
+    /// Validates that a remote 96-byte Diffie-Hellman public key is in the safe range `2 <= key <= PRIME - 2`
+    /// to prevent small-subgroup and degenerate-key attacks (RFC 2631 / CWE-327).
+    pub fn validate_public_key(remote_public_key: &[u8; 96]) -> Result<(), BitTorrentError> {
+        let remote_pub = U768::from_be_slice(remote_public_key);
+        let two = U768::from(2u8);
+        let max_valid = PRIME.wrapping_sub(&two);
+        if remote_pub < two || remote_pub > max_valid {
+            return Err(BitTorrentError::Protocol(
+                "Invalid or degenerate MSE Diffie-Hellman public key".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Validates the remote peer's public key and computes the 96-byte shared secret.
+    pub fn compute_shared_secret_checked(
+        &self,
+        remote_public_key: [u8; 96],
+    ) -> Result<[u8; 96], BitTorrentError> {
+        Self::validate_public_key(&remote_public_key)?;
+        Ok(self.compute_shared_secret(remote_public_key))
+    }
+
     /// Computes the 96-byte shared secret from the remote peer's public key.
     ///
     /// Computes `secret = remote_pub^private mod P` and returns it as a big-endian
@@ -138,5 +171,12 @@ impl DiffieHellman {
         let remote_res = DynResidue::new(&remote_pub_big, params);
         let secret_big = remote_res.pow(&self.private_key).retrieve();
         secret_big.to_be_bytes()
+    }
+}
+
+impl Drop for DiffieHellman {
+    fn drop(&mut self) {
+        self.private_key = U768::ZERO;
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
     }
 }

@@ -284,6 +284,7 @@ pub struct StaticBuffer {
 
 impl StaticBuffer {
     /// Returns a mutable slice reference to the underlying pooled memory buffer.
+    #[allow(unsafe_code)]
     pub fn as_mut_slice(&mut self) -> &mut [u8] {
         unsafe { &mut *POOL.buffers[self.index].get() }
     }
@@ -306,6 +307,7 @@ struct Pool {
     used: [AtomicBool; MAX_BUFFERS],
 }
 
+#[allow(unsafe_code)]
 unsafe impl Sync for Pool {}
 
 #[allow(clippy::declare_interior_mutable_const, clippy::large_const_arrays)]

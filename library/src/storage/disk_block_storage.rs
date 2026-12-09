@@ -103,6 +103,14 @@ impl BlockWriter for DiskBlockStorage {
 
         let mut data_offset = 0usize;
         for range in &ranges {
+            if let Ok(meta) = std::fs::symlink_metadata(&range.file_path) {
+                if meta.file_type().is_symlink() {
+                    return Err(BitTorrentError::Io(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "Refusing to write to symlink target",
+                    )));
+                }
+            }
             let mut handle = OpenOptions::new().write(true).open(&range.file_path)?;
             handle.seek(SeekFrom::Start(range.seek_offset))?;
             handle.write_all(&data[data_offset..data_offset + range.io_length])?;
@@ -154,6 +162,14 @@ impl BlockReader for DiskBlockStorage {
 
         let mut current_pos = 0;
         for range in &ranges {
+            if let Ok(meta) = std::fs::symlink_metadata(&range.file_path) {
+                if meta.file_type().is_symlink() {
+                    return Err(BitTorrentError::Io(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "Refusing to read from symlink target",
+                    )));
+                }
+            }
             let mut handle = File::open(&range.file_path)?;
             handle.seek(SeekFrom::Start(range.seek_offset))?;
             handle.read_exact(&mut buffer[current_pos..current_pos + range.io_length])?;

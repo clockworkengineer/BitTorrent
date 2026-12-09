@@ -45,7 +45,9 @@ pub struct SpinLock<T> {
     data: core::cell::UnsafeCell<T>,
 }
 
+#[allow(unsafe_code)]
 unsafe impl<T: Send> Send for SpinLock<T> {}
+#[allow(unsafe_code)]
 unsafe impl<T: Send> Sync for SpinLock<T> {}
 
 impl<T> SpinLock<T> {
@@ -79,12 +81,14 @@ pub struct SpinLockGuard<'a, T> {
 
 impl<'a, T> core::ops::Deref for SpinLockGuard<'a, T> {
     type Target = T;
+    #[allow(unsafe_code)]
     fn deref(&self) -> &Self::Target {
         unsafe { &*self.parent.data.get() }
     }
 }
 
 impl<'a, T> core::ops::DerefMut for SpinLockGuard<'a, T> {
+    #[allow(unsafe_code)]
     fn deref_mut(&mut self) -> &mut Self::Target {
         unsafe { &mut *self.parent.data.get() }
     }

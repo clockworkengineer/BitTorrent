@@ -2,10 +2,16 @@
 //!
 //! Abstracts platform-specific Unix domain sockets and Windows Named Pipes.
 
+const MAX_IPC_FRAME_BYTES: usize = 64 * 1024;
+const MAX_CONCURRENT_IPC_CLIENTS: usize = 32;
+
 #[cfg(unix)]
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::net::UnixListener;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[cfg(unix)]
 pub struct IpcServer {
@@ -26,20 +32,44 @@ impl IpcServer {
     {
         let _ = std::fs::remove_file(&self.socket_path);
         let listener = UnixListener::bind(&self.socket_path)?;
+        // Restrict socket access to current user only (0600)
+        let _ = std::fs::set_permissions(&self.socket_path, std::fs::Permissions::from_mode(0o600));
         let handler = std::sync::Arc::new(handler);
+        let active_clients = std::sync::Arc::new(AtomicUsize::new(0));
 
         for stream in listener.incoming() {
             match stream {
                 Ok(stream) => {
+                    if active_clients.load(Ordering::Relaxed) >= MAX_CONCURRENT_IPC_CLIENTS {
+                        continue;
+                    }
+                    active_clients.fetch_add(1, Ordering::Relaxed);
+                    let active_clone = active_clients.clone();
                     let handler_clone = handler.clone();
                     std::thread::spawn(move || {
+                        struct ClientGuard(std::sync::Arc<AtomicUsize>);
+                        impl Drop for ClientGuard {
+                            fn drop(&mut self) {
+                                self.0.fetch_sub(1, Ordering::Relaxed);
+                            }
+                        }
+                        let _guard = ClientGuard(active_clone);
                         let mut writer = match stream.try_clone() {
                             Ok(w) => w,
                             Err(_) => return,
                         };
                         let mut reader = BufReader::new(stream);
                         let mut line = String::new();
-                        while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                        loop {
+                            line.clear();
+                            let n = match (&mut reader)
+                                .take((MAX_IPC_FRAME_BYTES + 1) as u64)
+                                .read_line(&mut line)
+                            {
+                                Ok(n) if n > 0 && n <= MAX_IPC_FRAME_BYTES => n,
+                                _ => break,
+                            };
+                            let _ = n;
                             let trimmed = line.trim();
                             if !trimmed.is_empty() {
                                 let reply = handler_clone(trimmed.to_string());
@@ -50,7 +80,6 @@ impl IpcServer {
                                 }
                                 let _ = writer.flush();
                             }
-                            line.clear();
                         }
                     });
                 }
@@ -69,8 +98,8 @@ use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{PIPE_ACCESS_DUPLEX, ReadFile, WriteFile};
 #[cfg(windows)]
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE,
-    PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 
 #[cfg(windows)]
@@ -92,13 +121,14 @@ impl IpcServer {
         F: Fn(String) -> String + Send + Sync + 'static,
     {
         let handler = std::sync::Arc::new(handler);
+        let active_clients = std::sync::Arc::new(AtomicUsize::new(0));
         loop {
             let pipe = unsafe {
                 CreateNamedPipeW(
                     self.pipe_name.as_ptr(),
                     PIPE_ACCESS_DUPLEX,
-                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-                    255,  // max instances
+                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                    MAX_CONCURRENT_IPC_CLIENTS as u32,
                     4096, // out buffer
                     4096, // in buffer
                     0,    // default timeout
@@ -120,9 +150,25 @@ impl IpcServer {
                 || last_err == 997
                 || last_err == windows_sys::Win32::Foundation::ERROR_PIPE_CONNECTED
             {
+                if active_clients.load(Ordering::Relaxed) >= MAX_CONCURRENT_IPC_CLIENTS {
+                    unsafe {
+                        DisconnectNamedPipe(pipe);
+                        CloseHandle(pipe);
+                    }
+                    continue;
+                }
+                active_clients.fetch_add(1, Ordering::Relaxed);
+                let active_clone = active_clients.clone();
                 let handler_clone = handler.clone();
                 let pipe_raw = pipe as usize;
                 std::thread::spawn(move || {
+                    struct ClientGuard(std::sync::Arc<AtomicUsize>);
+                    impl Drop for ClientGuard {
+                        fn drop(&mut self) {
+                            self.0.fetch_sub(1, Ordering::Relaxed);
+                        }
+                    }
+                    let _guard = ClientGuard(active_clone);
                     let h_pipe = pipe_raw as HANDLE;
                     let mut buf = [0u8; 4096];
                     let mut read_bytes = 0u32;
@@ -138,6 +184,9 @@ impl IpcServer {
                             )
                         };
                         if ok == 0 || read_bytes == 0 {
+                            break;
+                        }
+                        if request_str.len() + (read_bytes as usize) > MAX_IPC_FRAME_BYTES {
                             break;
                         }
                         if let Ok(s) = std::str::from_utf8(&buf[..read_bytes as usize]) {

@@ -35,6 +35,9 @@ pub struct WebRtcStats {
     pub buffered_amount: usize,
 }
 
+/// Maximum buffered bytes in a `WebRtcSocketAdapter` receive queue (4 MiB) to prevent OOM DoS.
+const MAX_WEBRTC_READ_BUFFER_BYTES: usize = 4 * 1024 * 1024;
+
 /// An `AsyncSocket` implementation that models a WebRTC Data Channel ("webtorrent" channel)
 /// for BitTorrent wire protocol exchange.
 #[derive(Clone, Debug)]
@@ -87,6 +90,9 @@ impl WebRtcSocketAdapter {
                 let len = msg.len();
                 {
                     let mut b = buf2.lock_safe();
+                    if b.len().saturating_add(len) > MAX_WEBRTC_READ_BUFFER_BYTES {
+                        continue;
+                    }
                     b.extend(msg);
                 }
                 if let Ok(mut s) = stats2.lock() {
@@ -105,6 +111,9 @@ impl WebRtcSocketAdapter {
                 let len = msg.len();
                 {
                     let mut b = buf1.lock_safe();
+                    if b.len().saturating_add(len) > MAX_WEBRTC_READ_BUFFER_BYTES {
+                        continue;
+                    }
                     b.extend(msg);
                 }
                 if let Ok(mut s) = stats1.lock() {
@@ -124,9 +133,13 @@ impl WebRtcSocketAdapter {
     }
 
     /// Injects raw binary payload into this adapter's incoming receive queue.
+    /// Drops payloads that would exceed `MAX_WEBRTC_READ_BUFFER_BYTES` (4 MiB).
     pub fn inject_incoming(&self, data: &[u8]) {
         {
             let mut buf = self.read_buffer.lock_safe();
+            if buf.len().saturating_add(data.len()) > MAX_WEBRTC_READ_BUFFER_BYTES {
+                return;
+            }
             buf.extend(data.iter().copied());
         }
         if let Ok(mut s) = self.stats.lock() {

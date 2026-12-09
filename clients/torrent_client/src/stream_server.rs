@@ -11,7 +11,8 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use torrent_client_shared::{
-    read_http_request, send_cors_preflight_response, send_http_error, serve_http_range_stream,
+    is_allowed_local_host, read_http_request, send_cors_preflight_response, send_http_error,
+    serve_http_range_stream,
 };
 
 /// State of an active stream exposed by the server.
@@ -170,6 +171,13 @@ fn handle_stream_connection(
         Ok(Some(r)) => r,
         _ => return,
     };
+
+    if let Some(ref host) = req.host_header {
+        if !is_allowed_local_host(host) {
+            let _ = send_http_error(&mut socket, 403, "Forbidden", "Forbidden: invalid Host header");
+            return;
+        }
+    }
 
     if req.method == "OPTIONS" {
         let _ = send_cors_preflight_response(&mut socket);

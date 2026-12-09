@@ -32,10 +32,7 @@ pub fn handle_ipc_message(
                     };
                 }
             };
-            if let Some(dir) = download_dir {
-                e.download_dir = dir;
-            }
-            match e.add_session(torrent_path, None, None) {
+            match e.add_session_in_dir(torrent_path, download_dir, None, None) {
                 Ok(_) => IpcReply::Success {
                     message: "Torrent added successfully".to_string(),
                 },

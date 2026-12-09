@@ -212,6 +212,8 @@ pub struct Peer {
     pub supports_extensions: bool,
     pub extension_ids: BTreeMap<String, u8>,
     pub metadata_size: Option<usize>,
+    /// Counter of protocol violations / malformed messages received from this peer.
+    pub protocol_strikes: u8,
     pub bytes_downloaded_in_interval: usize,
     pub bytes_uploaded_in_interval: usize,
     pub rolling_download_rate: f64,
@@ -264,6 +266,7 @@ impl Peer {
             supports_extensions: false,
             extension_ids: BTreeMap::new(),
             metadata_size: None,
+            protocol_strikes: 0,
             bytes_downloaded_in_interval: 0,
             bytes_uploaded_in_interval: 0,
             rolling_download_rate: 0.0,
@@ -866,7 +869,17 @@ impl Peer {
                     if let Ok((bnode, _)) = crate::bencode::Bencode::decode_partial(payload) {
                         if let Some(m_node) = bnode.dict_get(b"m") {
                             if let crate::bencode::BNode::Dictionary(entries) = m_node {
+                                const MAX_EXTENSION_IDS: usize = 32;
+                                const MAX_EXTENSION_NAME_LEN: usize = 64;
                                 for (key_bytes, val_node) in entries {
+                                    if self.extension_ids.len() >= MAX_EXTENSION_IDS {
+                                        break;
+                                    }
+                                    if key_bytes.is_empty()
+                                        || key_bytes.len() > MAX_EXTENSION_NAME_LEN
+                                    {
+                                        continue;
+                                    }
                                     if let crate::bencode::BNode::Number(num_bytes) = val_node {
                                         if let Ok(num_str) = core::str::from_utf8(num_bytes) {
                                             if let Ok(id) = num_str.parse::<u8>() {

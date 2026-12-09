@@ -107,11 +107,21 @@ impl TorrentSessionPool {
             let mut state = self.sessions.remove(pos);
             let _ = state.session.stop();
             if delete_data && let Ok(ctx) = state.session.context().lock() {
+                let canon_root = state.session.download_path().canonicalize().ok();
                 for file in &ctx.files_to_download {
                     let path = Path::new(&file.name);
-                    if path.exists() {
-                        let _ = std::fs::remove_file(path);
+                    let is_safe_regular_file = std::fs::symlink_metadata(path)
+                        .map(|m| !m.file_type().is_symlink() && m.is_file())
+                        .unwrap_or(false);
+                    if !is_safe_regular_file {
+                        continue;
                     }
+                    if let (Some(root_c), Ok(target_c)) = (&canon_root, path.canonicalize()) {
+                        if !target_c.starts_with(root_c) {
+                            continue;
+                        }
+                    }
+                    let _ = std::fs::remove_file(path);
                 }
             }
             std::thread::spawn(move || {

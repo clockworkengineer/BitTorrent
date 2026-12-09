@@ -17,12 +17,19 @@ use axum::{
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use torrent_client_shared::{IpcClient, IpcMessage, IpcReply, is_allowed_local_host};
+use torrent_client_shared::{
+    IpcClient, IpcMessage, IpcReply, is_allowed_local_host, is_allowed_local_origin,
+};
 
 #[derive(Clone)]
 struct AppState {
     notify: Arc<tokio::sync::Notify>,
     stream_port: u16,
+    auth_token: Option<Arc<String>>,
+}
+
+fn is_valid_info_hash(hash: &str) -> bool {
+    (hash.len() == 40 || hash.len() == 64) && hash.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn execute_ipc(msg: IpcMessage) -> Result<IpcReply, String> {
@@ -192,6 +199,9 @@ async fn stream_redirect(
     State(state): State<AppState>,
     AxumPath(info_hash): AxumPath<String>,
 ) -> impl IntoResponse {
+    if !is_valid_info_hash(&info_hash) {
+        return (StatusCode::BAD_REQUEST, "Invalid info_hash").into_response();
+    }
     let url = format!(
         "http://127.0.0.1:{}/stream/{}",
         state.stream_port, info_hash
@@ -203,6 +213,9 @@ async fn stream_file_redirect(
     State(state): State<AppState>,
     AxumPath((info_hash, file_index)): AxumPath<(String, usize)>,
 ) -> impl IntoResponse {
+    if !is_valid_info_hash(&info_hash) {
+        return (StatusCode::BAD_REQUEST, "Invalid info_hash").into_response();
+    }
     let url = format!(
         "http://127.0.0.1:{}/stream/{}/{}",
         state.stream_port, info_hash, file_index
@@ -288,9 +301,13 @@ async fn health_check() -> impl IntoResponse {
     )
 }
 
-/// Security middleware protecting local WebUI against DNS Rebinding (Transmission Project Zero / CWE-350)
-/// and Clickjacking (CVE-2026-38978).
-async fn security_headers_and_host_guard(req: Request, next: Next) -> Response {
+/// Security middleware protecting local WebUI against DNS Rebinding (Transmission Project Zero / CWE-350),
+/// CSRF (`Origin` check), Clickjacking (CVE-2026-38978), and optional bearer-token authentication.
+async fn security_headers_and_host_guard(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
     let host_ok = req
         .headers()
         .get(header::HOST)
@@ -304,6 +321,36 @@ async fn security_headers_and_host_guard(req: Request, next: Next) -> Response {
             "Forbidden: invalid Host header (DNS rebinding protection)",
         )
             .into_response();
+    }
+
+    if let Some(origin_val) = req.headers().get(header::ORIGIN) {
+        let origin_ok = origin_val
+            .to_str()
+            .map(is_allowed_local_origin)
+            .unwrap_or(false);
+        if !origin_ok {
+            return (
+                StatusCode::FORBIDDEN,
+                "Forbidden: cross-origin request rejected",
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(ref expected_token) = state.auth_token {
+        let path = req.uri().path();
+        if path.starts_with("/api/") && path != "/api/health" {
+            let auth_header_ok = req
+                .headers()
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.strip_prefix("Bearer "))
+                .map(|t| t == expected_token.as_str())
+                .unwrap_or(false);
+            if !auth_header_ok {
+                return (StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
+            }
+        }
     }
 
     let mut res = next.run(req).await;
@@ -321,6 +368,9 @@ async fn main() {
     let mut host = [127, 0, 0, 1];
     let mut port = 8080;
     let mut stream_port = 8081;
+    let mut auth_token: Option<String> = std::env::var("BT_WEBUI_TOKEN")
+        .ok()
+        .filter(|s| !s.is_empty());
 
     // Parse arguments
     let args: Vec<String> = std::env::args().collect();
@@ -341,6 +391,11 @@ async fn main() {
                 stream_port = sp;
             }
             i += 2;
+        } else if args[i] == "--auth-token" && i + 1 < args.len() {
+            if !args[i + 1].is_empty() {
+                auth_token = Some(args[i + 1].clone());
+            }
+            i += 2;
         } else {
             i += 1;
         }
@@ -350,6 +405,7 @@ async fn main() {
     let state = AppState {
         notify,
         stream_port,
+        auth_token: auth_token.map(Arc::new),
     };
 
     let app = Router::new()
@@ -387,7 +443,10 @@ async fn main() {
             "/api/stream/:info_hash/:file_index",
             get(stream_file_redirect),
         )
-        .layer(middleware::from_fn(security_headers_and_host_guard))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security_headers_and_host_guard,
+        ))
         .with_state(state);
 
     let addr = SocketAddr::from((host, port));

@@ -16,16 +16,26 @@ use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 pub struct HttpRequest {
     pub method: String,
     pub path: String,
+    pub host_header: Option<String>,
     pub range_header: Option<String>,
 }
 
-/// Reads and parses an HTTP request from a buffered reader.
-/// Returns `Ok(None)` if the stream closed before a full request line was received.
+/// Reads and parses an HTTP request from a buffered reader, enforcing strict header count
+/// and total byte limits (16 KiB) to prevent memory exhaustion DoS.
+/// Returns `Ok(None)` if the stream closed before a full request line was received or limits were exceeded.
 pub fn read_http_request<R: BufRead>(reader: &mut R) -> std::io::Result<Option<HttpRequest>> {
+    const MAX_HTTP_HEADERS: usize = 128;
+    const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
+    let mut total_bytes = 0usize;
+
     let mut request_line = String::new();
-    if reader.read_line(&mut request_line)? == 0 || request_line.trim().is_empty() {
+    let n = reader
+        .take((MAX_HTTP_HEADER_BYTES + 1) as u64)
+        .read_line(&mut request_line)?;
+    if n == 0 || n > MAX_HTTP_HEADER_BYTES || request_line.trim().is_empty() {
         return Ok(None);
     }
+    total_bytes += n;
 
     let parts: Vec<&str> = request_line.split_whitespace().collect();
     if parts.len() < 2 {
@@ -35,24 +45,32 @@ pub fn read_http_request<R: BufRead>(reader: &mut R) -> std::io::Result<Option<H
     let method = parts[0].to_uppercase();
     let path = parts[1].to_string();
 
+    let mut host_header = None;
     let mut range_header = None;
     let mut header_line = String::new();
-    const MAX_HTTP_HEADERS: usize = 128;
     let mut header_count = 0usize;
     loop {
-        if header_count >= MAX_HTTP_HEADERS {
+        if header_count >= MAX_HTTP_HEADERS || total_bytes >= MAX_HTTP_HEADER_BYTES {
             return Ok(None);
         }
         header_line.clear();
-        if reader.read_line(&mut header_line)? == 0 {
+        let remaining = (MAX_HTTP_HEADER_BYTES - total_bytes + 1) as u64;
+        let read_n = reader.take(remaining).read_line(&mut header_line)?;
+        if read_n == 0 {
             break;
+        }
+        total_bytes += read_n;
+        if total_bytes > MAX_HTTP_HEADER_BYTES {
+            return Ok(None);
         }
         let trimmed = header_line.trim();
         if trimmed.is_empty() {
             break;
         }
         header_count += 1;
-        if trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("range:") {
+        if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("host:") {
+            host_header = Some(trimmed["host:".len()..].trim().to_string());
+        } else if trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("range:") {
             range_header = Some(trimmed["range:".len()..].trim().to_string());
         }
     }
@@ -60,14 +78,14 @@ pub fn read_http_request<R: BufRead>(reader: &mut R) -> std::io::Result<Option<H
     Ok(Some(HttpRequest {
         method,
         path,
+        host_header,
         range_header,
     }))
 }
 
-/// Writes an HTTP 204 No Content preflight CORS response.
+/// Writes an HTTP 204 No Content preflight CORS response (no wildcard origin).
 pub fn send_cors_preflight_response<W: Write>(writer: &mut W) -> std::io::Result<()> {
     let response = "HTTP/1.1 204 No Content\r\n\
-Access-Control-Allow-Origin: *\r\n\
 Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n\
 Access-Control-Allow-Headers: Range, Content-Type, Accept\r\n\
 Access-Control-Max-Age: 86400\r\n\r\n";
@@ -84,7 +102,7 @@ pub fn send_http_error<W: Write>(
 ) -> std::io::Result<()> {
     let response = format!(
         "HTTP/1.1 {} {}\r\n\
-Access-Control-Allow-Origin: *\r\n\
+X-Content-Type-Options: nosniff\r\n\
 Content-Type: text/plain\r\n\
 Content-Length: {}\r\n\r\n{}",
         status_code,
@@ -174,8 +192,7 @@ Content-Type: {}\r\n\
 Content-Range: bytes {}-{}/{}\r\n\
 Content-Length: {}\r\n\
 Accept-Ranges: bytes\r\n\
-Access-Control-Allow-Origin: *\r\n\
-Access-Control-Expose-Headers: Content-Range, Accept-Ranges, Content-Length\r\n\
+X-Content-Type-Options: nosniff\r\n\
 Connection: keep-alive\r\n\r\n",
             mime_type, range.start, range.end, total_len, content_len
         )
@@ -185,8 +202,7 @@ Connection: keep-alive\r\n\r\n",
 Content-Type: {}\r\n\
 Content-Length: {}\r\n\
 Accept-Ranges: bytes\r\n\
-Access-Control-Allow-Origin: *\r\n\
-Access-Control-Expose-Headers: Content-Range, Accept-Ranges, Content-Length\r\n\
+X-Content-Type-Options: nosniff\r\n\
 Connection: keep-alive\r\n\r\n",
             mime_type, total_len
         )
@@ -261,6 +277,18 @@ pub fn is_allowed_local_host(host_header: &str) -> bool {
         || host_only == "127.0.0.1"
         || host_only == "[::1]"
         || host_only == "0.0.0.0"
+}
+
+/// Validates an HTTP `Origin` header value against loopback origins (`http(s)://localhost`, `127.0.0.1`, `[::1]`).
+pub fn is_allowed_local_origin(origin_header: &str) -> bool {
+    let trimmed = origin_header.trim();
+    let rest = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"));
+    match rest {
+        Some(host_port) if !host_port.contains('/') => is_allowed_local_host(host_port),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -453,5 +481,25 @@ mod tests {
             read_http_request(&mut cursor).unwrap().is_none(),
             "Excessive HTTP headers (> 128) must be rejected"
         );
+    }
+
+    #[test]
+    fn test_hardening_http_oversized_single_line_rejected() {
+        let huge = format!("GET /{} HTTP/1.1\r\nHost: localhost\r\n\r\n", "a".repeat(20_000));
+        let mut cursor = Cursor::new(huge.as_bytes());
+        assert!(
+            read_http_request(&mut cursor).unwrap().is_none(),
+            "HTTP request line exceeding 16 KiB must be rejected"
+        );
+    }
+
+    #[test]
+    fn test_hardening_local_origin_validation() {
+        assert!(is_allowed_local_origin("http://localhost:8080"));
+        assert!(is_allowed_local_origin("http://127.0.0.1:8080"));
+        assert!(is_allowed_local_origin("https://[::1]:8443"));
+        assert!(!is_allowed_local_origin("https://evil.example.com"));
+        assert!(!is_allowed_local_origin("http://127.0.0.1.evil.com"));
+        assert!(!is_allowed_local_origin("null"));
     }
 }

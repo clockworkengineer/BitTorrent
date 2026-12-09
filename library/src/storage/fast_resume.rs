@@ -184,14 +184,20 @@ impl FastResumeData {
             return Ok(false);
         }
 
+        let canon_base = base_path.canonicalize().ok();
         for entry in &self.files {
-            let path_to_check = if entry.path.is_absolute() && entry.path.exists() {
-                entry.path.clone()
-            } else {
-                base_path.join(&entry.path)
-            };
+            // Reject absolute paths and `..` traversal components in fast-resume entries
+            if entry.path.is_absolute()
+                || entry
+                    .path
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                return Ok(false);
+            }
+            let path_to_check = base_path.join(&entry.path);
 
-            let meta = match std::fs::metadata(&path_to_check) {
+            let sym_meta = match std::fs::symlink_metadata(&path_to_check) {
                 Ok(m) => m,
                 Err(_) => {
                     if entry.length > 0 {
@@ -200,6 +206,15 @@ impl FastResumeData {
                     continue;
                 }
             };
+            if sym_meta.file_type().is_symlink() {
+                return Ok(false);
+            }
+            if let (Some(base_c), Ok(target_c)) = (&canon_base, path_to_check.canonicalize()) {
+                if !target_c.starts_with(base_c) {
+                    return Ok(false);
+                }
+            }
+            let meta = sym_meta;
 
             if meta.len() != entry.length {
                 return Ok(false);

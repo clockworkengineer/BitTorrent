@@ -90,8 +90,40 @@ impl Engine {
         bitfield_hex: Option<String>,
         fast_resume_file: Option<String>,
     ) -> Result<(), String> {
+        self.add_session_in_dir(torrent_path, None, bitfield_hex, fast_resume_file)
+    }
+
+    /// Initializes a new torrent session with an optional per-session download directory override.
+    pub fn add_session_in_dir(
+        &mut self,
+        torrent_path: String,
+        download_dir_override: Option<String>,
+        bitfield_hex: Option<String>,
+        fast_resume_file: Option<String>,
+    ) -> Result<(), String> {
         let torrent_path_buf = PathBuf::from(&torrent_path);
-        let download_dir_buf = PathBuf::from(&self.download_dir);
+        let download_dir_buf = PathBuf::from(
+            download_dir_override
+                .as_deref()
+                .filter(|d| !d.trim().is_empty())
+                .unwrap_or(&self.download_dir),
+        );
+
+        if !torrent_path.starts_with("magnet:?") {
+            let meta = std::fs::symlink_metadata(&torrent_path_buf)
+                .map_err(|_| "Torrent file does not exist or is inaccessible".to_string())?;
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err("Torrent path must reference a regular file".to_string());
+            }
+            let is_torrent_ext = torrent_path_buf
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("torrent"))
+                .unwrap_or(false);
+            if !is_torrent_ext {
+                return Err("Torrent path must have a .torrent extension".to_string());
+            }
+        }
 
         if self.pool.contains_path(&torrent_path) {
             return Err("Torrent is already added".to_string());
