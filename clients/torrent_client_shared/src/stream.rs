@@ -485,7 +485,10 @@ mod tests {
 
     #[test]
     fn test_hardening_http_oversized_single_line_rejected() {
-        let huge = format!("GET /{} HTTP/1.1\r\nHost: localhost\r\n\r\n", "a".repeat(20_000));
+        let huge = format!(
+            "GET /{} HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            "a".repeat(20_000)
+        );
         let mut cursor = Cursor::new(huge.as_bytes());
         assert!(
             read_http_request(&mut cursor).unwrap().is_none(),

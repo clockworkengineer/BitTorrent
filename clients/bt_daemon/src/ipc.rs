@@ -155,7 +155,10 @@ impl IpcServer {
         } else {
             None
         };
-        let sa_ptr = sa.as_ref().map(|s| s as *const SECURITY_ATTRIBUTES).unwrap_or(ptr::null());
+        let sa_ptr = sa
+            .as_ref()
+            .map(|s| s as *const SECURITY_ATTRIBUTES)
+            .unwrap_or(ptr::null());
 
         loop {
             let pipe = unsafe {

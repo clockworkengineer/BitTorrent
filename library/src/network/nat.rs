@@ -343,7 +343,9 @@ pub fn fetch_http_resource(
 
     const MAX_UPNP_RESPONSE_BYTES: u64 = 256 * 1024; // 256 KiB cap
     let mut response = Vec::new();
-    let _ = stream.take(MAX_UPNP_RESPONSE_BYTES).read_to_end(&mut response);
+    let _ = stream
+        .take(MAX_UPNP_RESPONSE_BYTES)
+        .read_to_end(&mut response);
 
     let resp_str = String::from_utf8_lossy(&response);
     if let Some(body_start) = resp_str.find("\r\n\r\n") {

@@ -494,7 +494,8 @@ impl MetaInfoFile {
                                                         break;
                                                     }
                                                     if let BencodeToken::String(s) = path_tok {
-                                                        let seg = String::from_utf8_lossy(s).to_string();
+                                                        let seg =
+                                                            String::from_utf8_lossy(s).to_string();
                                                         validate_path_segment(&seg)?;
                                                         path_segments.push(seg);
                                                     }

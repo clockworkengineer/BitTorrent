@@ -34,12 +34,15 @@ impl<'a> BencodeTokenizer<'a> {
 
     /// Skips a complete bencoded value whose opening token (`first_token`) was already consumed.
     pub fn skip_value(&mut self, first_token: BencodeToken<'a>) -> Result<(), BitTorrentError> {
-        if matches!(first_token, BencodeToken::DictStart | BencodeToken::ListStart) {
+        if matches!(
+            first_token,
+            BencodeToken::DictStart | BencodeToken::ListStart
+        ) {
             let mut depth = 1usize;
             while depth > 0 {
-                let tok = self.next_token().ok_or_else(|| {
-                    BitTorrentError::Bencode(BencodeError::UnexpectedEnd)
-                })??;
+                let tok = self
+                    .next_token()
+                    .ok_or_else(|| BitTorrentError::Bencode(BencodeError::UnexpectedEnd))??;
                 match tok {
                     BencodeToken::DictStart | BencodeToken::ListStart => depth += 1,
                     BencodeToken::End => depth -= 1,

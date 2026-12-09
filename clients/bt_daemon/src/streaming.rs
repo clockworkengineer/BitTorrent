@@ -34,7 +34,12 @@ pub fn handle_stream_client(mut stream: TcpStream, engine: Arc<Mutex<Engine>>) {
 
     if let Some(ref host) = req.host_header {
         if !is_allowed_local_host(host) {
-            let _ = send_http_error(&mut stream, 403, "Forbidden", "Forbidden: invalid Host header");
+            let _ = send_http_error(
+                &mut stream,
+                403,
+                "Forbidden",
+                "Forbidden: invalid Host header",
+            );
             return;
         }
     }

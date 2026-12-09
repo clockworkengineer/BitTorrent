@@ -430,4 +430,3 @@ impl LedbatCongestionController {
         self.cwnd_float = self.cwnd as f64;
     }
 }
-

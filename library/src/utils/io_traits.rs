@@ -560,9 +560,14 @@ impl HttpClient for UreqHttpClient {
         }
         let response = ureq::get(url)
             .timeout(timeout.max(std::time::Duration::from_secs(1)))
-            .set("Range", &alloc::format!("bytes={}-{}", start, end_inclusive))
+            .set(
+                "Range",
+                &alloc::format!("bytes={}-{}", start, end_inclusive),
+            )
             .call()
-            .map_err(|e| BitTorrentError::Parse(alloc::format!("HTTP range error: {}: {}", url, e)))?;
+            .map_err(|e| {
+                BitTorrentError::Parse(alloc::format!("HTTP range error: {}: {}", url, e))
+            })?;
         let mut data = alloc::vec::Vec::with_capacity(max_bytes);
         let mut limited = std::io::Read::take(response.into_reader(), max_bytes as u64 + 1);
         std::io::Read::read_to_end(&mut limited, &mut data)?;

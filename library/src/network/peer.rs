@@ -897,23 +897,24 @@ impl Peer {
                                 }
                             }
                         }
-                        let meta_size = bnode
-                            .dict_get_int::<usize>(b"metadata_size")
-                            .or_else(|| {
+                        let meta_size =
+                            bnode.dict_get_int::<usize>(b"metadata_size").or_else(|| {
                                 bnode
                                     .dict_get(b"m")
                                     .and_then(|m| m.dict_get_int::<usize>(b"metadata_size"))
                             });
                         if let Some(size) = meta_size {
-                            if size > 0 && size <= crate::network::metadata_fetcher::MAX_METADATA_SIZE {
+                            if size > 0
+                                && size <= crate::network::metadata_fetcher::MAX_METADATA_SIZE
+                            {
                                 self.metadata_size = Some(size);
                                 tc.metadata_size = Some(size);
                             }
                         }
                     }
                 } else {
-                    let registry = crate::network::extension_handler::global_extension_registry()
-                        .read_safe();
+                    let registry =
+                        crate::network::extension_handler::global_extension_registry().read_safe();
                     let _ = registry.dispatch(ext_id, self, payload, tc, &mut actions)?;
                 }
             }

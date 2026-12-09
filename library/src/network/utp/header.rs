@@ -1,4 +1,4 @@
-﻿//! uTP Packet Header Framing & SACK Codec (BEP 29) (SRP).
+//! uTP Packet Header Framing & SACK Codec (BEP 29) (SRP).
 
 use crate::error::BitTorrentError;
 
@@ -435,4 +435,3 @@ impl UtpHeader {
 pub fn seq_acked(seq: u16, ack: u16) -> bool {
     ack.wrapping_sub(seq) < 32768
 }
-

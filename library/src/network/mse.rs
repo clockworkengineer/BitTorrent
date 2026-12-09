@@ -85,8 +85,8 @@ impl Drop for Rc4 {
 }
 
 use crate::error::BitTorrentError;
-use crypto_bigint::modular::runtime_mod::{DynResidue, DynResidueParams};
-use crypto_bigint::{Encoding, U768};
+use crypto_bigint::modular::{FixedMontyForm, FixedMontyParams};
+use crypto_bigint::{Odd, U768};
 use rand::rngs::StdRng;
 use rand::{RngCore, SeedableRng};
 
@@ -127,10 +127,10 @@ impl DiffieHellman {
         rng.fill_bytes(&mut private_bytes);
         let private_key = U768::from_be_slice(&private_bytes);
 
-        let params = DynResidueParams::new(&PRIME);
-        let g = DynResidue::new(&U768::from(2u8), params);
+        let params = FixedMontyParams::new(Odd::new(PRIME).expect("MSE prime is odd"));
+        let g = FixedMontyForm::new(&U768::from(2u8), &params);
         let public_key_big = g.pow(&private_key).retrieve();
-        let public_key = public_key_big.to_be_bytes();
+        let public_key: [u8; 96] = public_key_big.to_be_bytes().into();
 
         DiffieHellman {
             private_key,
@@ -167,10 +167,10 @@ impl DiffieHellman {
     /// byte array. Both sides produce the same secret: `G^(a*b) mod P = G^(b*a) mod P`.
     pub fn compute_shared_secret(&self, remote_public_key: [u8; 96]) -> [u8; 96] {
         let remote_pub_big = U768::from_be_slice(&remote_public_key);
-        let params = DynResidueParams::new(&PRIME);
-        let remote_res = DynResidue::new(&remote_pub_big, params);
+        let params = FixedMontyParams::new(Odd::new(PRIME).expect("MSE prime is odd"));
+        let remote_res = FixedMontyForm::new(&remote_pub_big, &params);
         let secret_big = remote_res.pow(&self.private_key).retrieve();
-        secret_big.to_be_bytes()
+        secret_big.to_be_bytes().into()
     }
 }
 

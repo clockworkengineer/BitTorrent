@@ -174,7 +174,12 @@ fn handle_stream_connection(
 
     if let Some(ref host) = req.host_header {
         if !is_allowed_local_host(host) {
-            let _ = send_http_error(&mut socket, 403, "Forbidden", "Forbidden: invalid Host header");
+            let _ = send_http_error(
+                &mut socket,
+                403,
+                "Forbidden",
+                "Forbidden: invalid Host header",
+            );
             return;
         }
     }

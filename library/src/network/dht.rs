@@ -65,7 +65,8 @@ impl DhtRateLimiter {
         let now = Instant::now();
         if self.counters.len() >= self.max_tracked_ips && !self.counters.contains_key(&ip) {
             let win = self.window;
-            self.counters.retain(|_, (ts, _)| now.duration_since(*ts) < win);
+            self.counters
+                .retain(|_, (ts, _)| now.duration_since(*ts) < win);
             if self.counters.len() >= self.max_tracked_ips {
                 return false;
             }

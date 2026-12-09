@@ -482,11 +482,7 @@ pub fn is_private_or_loopback_ip(ip: std::net::IpAddr) -> bool {
             let segs = v6.segments();
             let is_ula = (segs[0] & 0xFE00) == 0xFC00;
             let is_link_local = (segs[0] & 0xFFC0) == 0xFE80;
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                || is_ula
-                || is_link_local
+            v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || is_ula || is_link_local
         }
     }
 }
@@ -509,7 +505,10 @@ pub fn validate_public_http_url(raw_url: &str) -> Result<(), crate::error::BitTo
             "SSRF guard: loopback host rejected".into(),
         ));
     }
-    if let Ok(ip) = host.trim_matches(['[', ']'].as_ref()).parse::<std::net::IpAddr>() {
+    if let Ok(ip) = host
+        .trim_matches(['[', ']'].as_ref())
+        .parse::<std::net::IpAddr>()
+    {
         if is_private_or_loopback_ip(ip) {
             return Err(crate::error::BitTorrentError::Parse(alloc::format!(
                 "SSRF guard: private/loopback IP rejected: {}",
