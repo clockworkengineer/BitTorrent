@@ -95,14 +95,28 @@ impl TorrentUpgrader {
         let name = metainfo
             .get_name()
             .unwrap_or_else(|_| "untitled".to_string());
+        const MAX_UPGRADE_PIECE_LENGTH: usize = 64 * 1024 * 1024; // 64 MiB
         let mut piece_len = metainfo.get_piece_length().unwrap_or(64 * 1024) as usize;
+        if piece_len == 0 || piece_len > MAX_UPGRADE_PIECE_LENGTH {
+            return Err(BitTorrentError::Parse(format!(
+                "Invalid or excessive piece length for torrent upgrade: {}",
+                piece_len
+            )));
+        }
 
         // Ensure piece length conforms to BEP 52 (power of two >= 16 KiB)
         if target_format != TorrentExportFormat::V1 {
             if piece_len < BLOCK_SIZE || (piece_len & (piece_len - 1)) != 0 {
                 let mut valid_len = BLOCK_SIZE;
                 while valid_len < piece_len {
-                    valid_len <<= 1;
+                    valid_len = valid_len.checked_shl(1).ok_or_else(|| {
+                        BitTorrentError::Parse("Piece length rounding overflow".into())
+                    })?;
+                    if valid_len > MAX_UPGRADE_PIECE_LENGTH {
+                        return Err(BitTorrentError::Parse(
+                            "Rounded piece length exceeds maximum allowed size".into(),
+                        ));
+                    }
                 }
                 piece_len = valid_len;
             }

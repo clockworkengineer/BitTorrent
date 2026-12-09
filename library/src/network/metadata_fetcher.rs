@@ -139,11 +139,12 @@ impl PartialMetadataManifest {
                         path_parts.join("/")
                     };
 
+                    let next_total = total_bytes.checked_add(len)?;
                     let start_piece = (total_bytes / piece_length) as u32;
                     let end_piece = if len == 0 {
                         start_piece
                     } else {
-                        ((total_bytes + len - 1) / piece_length) as u32
+                        ((next_total - 1) / piece_length) as u32
                     };
 
                     files.push(PartialFileInfo {
@@ -153,7 +154,7 @@ impl PartialMetadataManifest {
                         piece_range: (start_piece, end_piece),
                     });
 
-                    total_bytes += len;
+                    total_bytes = next_total;
                 }
             }
         } else if let Some(length_node) = node.dict_get(b"length") {
@@ -181,7 +182,7 @@ impl PartialMetadataManifest {
         let total_pieces = if total_bytes == 0 {
             0
         } else {
-            ((total_bytes + piece_length - 1) / piece_length) as u32
+            u32::try_from(total_bytes.div_ceil(piece_length)).ok()?
         };
 
         Some(PartialMetadataManifest {
@@ -204,11 +205,11 @@ impl PartialMetadataManifest {
             let colon_idx = data[pos..].iter().position(|&b| b == b':')?;
             let len_str = core::str::from_utf8(&data[pos..pos + colon_idx]).ok()?;
             let key_len = len_str.parse::<usize>().ok()?;
-            let key_start = pos + colon_idx + 1;
-            let key_end = key_start + key_len;
-            if key_end > data.len() {
-                break;
-            }
+            let key_start = pos.checked_add(colon_idx)?.checked_add(1)?;
+            let key_end = match key_start.checked_add(key_len) {
+                Some(end) if end <= data.len() => end,
+                _ => break,
+            };
             let key_slice = &data[key_start..key_end];
             pos = key_end;
 

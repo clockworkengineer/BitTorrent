@@ -136,13 +136,20 @@ impl MetadataManager {
     }
 
     /// Sets the advertised total metadata byte length from a BEP 9 extension handshake.
+    /// Ignores zero or oversized values exceeding `MAX_METADATA_SIZE` (50 MiB).
     pub fn set_metadata_size(&mut self, size: usize) {
+        if size == 0 || size > crate::network::metadata_fetcher::MAX_METADATA_SIZE {
+            return;
+        }
         self.metadata_size = Some(size);
     }
 
     /// Adds a newly downloaded BEP 9 metadata piece.
-    /// Returns `true` if this was a new piece.
+    /// Returns `true` if this was a new valid piece (<= 16 KiB).
     pub fn add_metadata_piece(&mut self, piece: u32, data: Vec<u8>) -> bool {
+        if data.len() > crate::network::metadata_fetcher::METADATA_PIECE_SIZE {
+            return false;
+        }
         self.requested_metadata_pieces.remove(&piece);
         self.metadata_pieces.insert(piece, data).is_none()
     }
@@ -150,7 +157,10 @@ impl MetadataManager {
     /// Checks if all pieces of metadata have been received and matches the info hash.
     pub fn assemble_metadata(&mut self) -> Option<Vec<u8>> {
         let total_size = self.metadata_size?;
-        let expected_pieces = (total_size + 16383) / 16384;
+        if total_size == 0 || total_size > crate::network::metadata_fetcher::MAX_METADATA_SIZE {
+            return None;
+        }
+        let expected_pieces = total_size.div_ceil(16384);
         if self.metadata_pieces.len() < expected_pieces {
             return None;
         }

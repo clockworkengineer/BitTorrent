@@ -382,13 +382,21 @@ impl MerkleTree {
             ));
         }
         let len = length as usize;
-        if hashes_data.len() < len * 32 || hashes_data.len() % 32 != 0 {
+        let base_bytes = len
+            .checked_mul(32)
+            .ok_or_else(|| BitTorrentError::Parse("Hashes length overflow".into()))?;
+        if hashes_data.len() < base_bytes || hashes_data.len() % 32 != 0 {
             return Err(BitTorrentError::Parse(
                 "Invalid hashes data byte length".into(),
             ));
         }
 
         let num_hashes = hashes_data.len() / 32;
+        if num_hashes - len > 64 {
+            return Err(BitTorrentError::Parse(
+                "Excessive Merkle proof uncle layers (> 64)".into(),
+            ));
+        }
         let mut base_hashes = Vec::with_capacity(len);
         for chunk in hashes_data[..len * 32].chunks_exact(32) {
             let mut h = [0u8; 32];
@@ -430,6 +438,13 @@ impl MerkleTree {
             }
             sub_root = hasher.finalize().into();
             j /= 2;
+        }
+
+        if j != 0 {
+            return Err(BitTorrentError::Parse(
+                "BEP 52 hashes verification failed: incomplete uncle proof did not reach root"
+                    .into(),
+            ));
         }
 
         if sub_root != *expected_root {
