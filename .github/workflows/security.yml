@@ -12,6 +12,9 @@ jobs:
   audit:
     name: RustSec Advisory Audit
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
     steps:
       - uses: actions/checkout@v4
       - uses: rustsec/audit-check@v2
@@ -21,6 +24,8 @@ jobs:
   security-tests:
     name: Security Vulnerability Regression Suite
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
