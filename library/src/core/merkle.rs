@@ -311,18 +311,26 @@ impl MerkleTree {
         let layer = &self.layers[base];
         let idx = index as usize;
         let len = length as usize;
-        if idx + len > layer.len() {
+        let end_idx = idx.checked_add(len)?;
+        if end_idx > layer.len() {
             return None;
         }
 
         let k = len.trailing_zeros() as usize; // log2(length)
         let omitted = k.saturating_sub(1);
-        let max_uncles = (proof_layers as usize).saturating_sub(omitted);
+        let max_possible_uncles = self
+            .layers
+            .len()
+            .saturating_sub(1)
+            .saturating_sub(base.saturating_add(k));
+        let max_uncles = (proof_layers as usize)
+            .saturating_sub(omitted)
+            .min(max_possible_uncles);
 
         let mut out = Vec::with_capacity((len + max_uncles) * 32);
 
         // 1. Base layer hashes
-        for h in &layer[idx..idx + len] {
+        for h in &layer[idx..end_idx] {
             out.extend_from_slice(h);
         }
 

@@ -6,17 +6,18 @@
 use axum::{
     Json, Router,
     extract::{
-        Path as AxumPath, Query, State,
+        Path as AxumPath, Query, Request, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
-    http::StatusCode,
-    response::{Html, IntoResponse},
+    http::{HeaderValue, StatusCode, header},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use torrent_client_shared::{IpcClient, IpcMessage, IpcReply};
+use torrent_client_shared::{IpcClient, IpcMessage, IpcReply, is_allowed_local_host};
 
 #[derive(Clone)]
 struct AppState {
@@ -287,6 +288,34 @@ async fn health_check() -> impl IntoResponse {
     )
 }
 
+/// Security middleware protecting local WebUI against DNS Rebinding (Transmission Project Zero / CWE-350)
+/// and Clickjacking (CVE-2026-38978).
+async fn security_headers_and_host_guard(req: Request, next: Next) -> Response {
+    let host_ok = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(is_allowed_local_host)
+        .unwrap_or(false);
+
+    if !host_ok {
+        return (
+            StatusCode::FORBIDDEN,
+            "Forbidden: invalid Host header (DNS rebinding protection)",
+        )
+            .into_response();
+    }
+
+    let mut res = next.run(req).await;
+    res.headers_mut()
+        .insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    res.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    res
+}
+
 #[tokio::main]
 async fn main() {
     let mut host = [127, 0, 0, 1];
@@ -358,6 +387,7 @@ async fn main() {
             "/api/stream/:info_hash/:file_index",
             get(stream_file_redirect),
         )
+        .layer(middleware::from_fn(security_headers_and_host_guard))
         .with_state(state);
 
     let addr = SocketAddr::from((host, port));

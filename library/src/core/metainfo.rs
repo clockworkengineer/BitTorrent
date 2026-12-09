@@ -514,9 +514,9 @@ impl MetaInfoFile {
                                                         break;
                                                     }
                                                     if let BencodeToken::String(s) = path_tok {
-                                                        path_segments.push(
-                                                            String::from_utf8_lossy(s).to_string(),
-                                                        );
+                                                        let seg = String::from_utf8_lossy(s).to_string();
+                                                        validate_path_segment(&seg)?;
+                                                        path_segments.push(seg);
                                                     }
                                                 }
                                             }
@@ -592,6 +592,7 @@ impl MetaInfoFile {
                                     &mut info_tokenizer,
                                     &mut current_path,
                                     &mut files,
+                                    0,
                                 )?;
 
                                 for (i, (path, length, pieces_root)) in
@@ -809,7 +810,10 @@ impl MetaInfoFile {
                     let text = String::from_utf8_lossy(entry);
                     let parts: Vec<&str> = text.split('\0').collect();
                     if let Some(len_str) = parts.get(1) {
-                        total += len_str.parse::<u64>().unwrap_or(0);
+                        let len = len_str.parse::<u64>().unwrap_or(0);
+                        total = total.checked_add(len).ok_or_else(|| {
+                            BitTorrentError::Parse("Torrent total file size overflow".into())
+                        })?;
                     }
                     file_no += 1;
                 } else {
@@ -1010,7 +1014,14 @@ impl MetaInfoFile {
         {
             let tracker = self.get_tracker()?;
             if !tracker.is_empty() {
-                url::Url::parse(&tracker).map_err(|err| BitTorrentError::Parse(err.to_string()))?;
+                let parsed = url::Url::parse(&tracker)
+                    .map_err(|err| BitTorrentError::Parse(err.to_string()))?;
+                if !matches!(parsed.scheme(), "http" | "https" | "udp" | "ws" | "wss") {
+                    return Err(BitTorrentError::Parse(format!(
+                        "Tracker URL has an invalid scheme: {}",
+                        parsed.scheme()
+                    )));
+                }
             }
 
             let files = self.local_files_to_download_list(Path::new("."))?.1;
@@ -1138,7 +1149,9 @@ impl MetaInfoFile {
                 let path_value = parts.get(0).copied().unwrap_or("");
                 let length_value = parts.get(1).copied().unwrap_or("0");
                 let md5sum_value = parts.get(2).copied().unwrap_or("");
-                let trimmed_path = path_value.trim_start_matches(['/', '\\'].as_ref());
+                let trimmed_path = path_value
+                    .strip_prefix(MAIN_SEPARATOR)
+                    .unwrap_or(path_value);
                 Self::validate_relative_path(trimmed_path)?;
                 let file_path = directory.join(trimmed_path);
                 if !file_path.starts_with(&directory) {
@@ -1184,7 +1197,9 @@ impl MetaInfoFile {
                     pieces_root,
                     priority: FilePriority::Normal,
                 });
-                total_bytes += length;
+                total_bytes = total_bytes.checked_add(length).ok_or_else(|| {
+                    BitTorrentError::Parse("Torrent total file size overflow".into())
+                })?;
                 file_no += 1;
             }
         }
@@ -1256,11 +1271,48 @@ impl MetaInfoFile {
     }
 }
 
+const MAX_FILE_TREE_DEPTH: usize = 50;
+
+fn validate_path_segment(segment: &str) -> Result<(), BitTorrentError> {
+    if segment.is_empty() {
+        return Err(BitTorrentError::Parse(
+            "Torrent file path segment cannot be empty.".into(),
+        ));
+    }
+    if segment.contains('\0') {
+        return Err(BitTorrentError::Parse(
+            "Torrent file path segment cannot contain null bytes.".into(),
+        ));
+    }
+    if segment.contains('/') || segment.contains('\\') {
+        return Err(BitTorrentError::Parse(
+            "Torrent file path segment cannot contain path separators.".into(),
+        ));
+    }
+    if segment.contains(':') {
+        return Err(BitTorrentError::Parse(
+            "Torrent file path segment contains invalid colon characters.".into(),
+        ));
+    }
+    if segment == "." || segment == ".." {
+        return Err(BitTorrentError::Parse(
+            "Torrent file path segment contains invalid relative traversal.".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn parse_file_tree_tokenized(
     tokenizer: &mut BencodeTokenizer<'_>,
     current_path: &mut Vec<String>,
     files: &mut Vec<(String, u64, Vec<u8>)>,
+    depth: usize,
 ) -> Result<(), BitTorrentError> {
+    if depth > MAX_FILE_TREE_DEPTH {
+        return Err(BitTorrentError::Bencode(
+            crate::error::BencodeError::NestingDepthExceeded,
+        ));
+    }
     loop {
         let token = tokenizer
             .next_token()
@@ -1355,8 +1407,9 @@ fn parse_file_tree_tokenized(
         } else {
             // This is a directory/file name segment. Recurse!
             if let Ok(segment) = core::str::from_utf8(key) {
+                validate_path_segment(segment)?;
                 current_path.push(segment.to_string());
-                parse_file_tree_tokenized(tokenizer, current_path, files)?;
+                parse_file_tree_tokenized(tokenizer, current_path, files, depth + 1)?;
                 current_path.pop();
             } else {
                 return Err(BitTorrentError::Bencode(

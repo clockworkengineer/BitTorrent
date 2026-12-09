@@ -226,6 +226,10 @@ impl Dht {
                             let tid = bnode.dict_get(b"t").and_then(|n| n.as_string());
 
                             if let (Some(y), Some(t)) = (msg_type, tid) {
+                                // Drop oversized transaction IDs (> 32 bytes) to prevent UDP reflection/amplification (CVE-2015-5224)
+                                if t.is_empty() || t.len() > 32 {
+                                    continue;
+                                }
                                 if y == b"q" {
                                     // Handle incoming query requests
                                     let query = bnode.dict_get(b"q").and_then(|n| n.as_string());
@@ -269,10 +273,11 @@ impl Dht {
                                             let target_id_bytes =
                                                 a.dict_get(b"target").and_then(|n| n.as_string());
                                             if let Some(target_bytes) = target_id_bytes {
-                                                let mut target = [0u8; 20];
-                                                if target_bytes.len() == 20 {
-                                                    target.copy_from_slice(target_bytes);
+                                                if target_bytes.len() != 20 {
+                                                    continue;
                                                 }
+                                                let mut target = [0u8; 20];
+                                                target.copy_from_slice(target_bytes);
                                                 let closest = routing_table
                                                     .lock_safe()
                                                     .closest_nodes(&target, 8);
@@ -312,10 +317,11 @@ impl Dht {
                                                 .dict_get(b"info_hash")
                                                 .and_then(|n| n.as_string());
                                             if let Some(ih) = ih_bytes {
-                                                let mut target = [0u8; 20];
-                                                if ih.len() == 20 {
-                                                    target.copy_from_slice(ih);
+                                                if ih.len() != 20 {
+                                                    continue;
                                                 }
+                                                let mut target = [0u8; 20];
+                                                target.copy_from_slice(ih);
 
                                                 // Generate token
                                                 let token = {
@@ -404,23 +410,32 @@ impl Dht {
                                                     hasher.finalize().to_vec()
                                                 };
 
-                                                if tok == expected_token.as_slice() && port > 0 {
+                                                if tok == expected_token.as_slice()
+                                                    && port > 0
+                                                    && ih.len() == 20
+                                                {
+                                                    const MAX_DHT_TRACKED_HASHES: usize = 10_000;
+                                                    const MAX_DHT_PEERS_PER_HASH: usize = 200;
                                                     let mut target = [0u8; 20];
-                                                    if ih.len() == 20 {
-                                                        target.copy_from_slice(ih);
-                                                    }
+                                                    target.copy_from_slice(ih);
                                                     let mut cache = peer_cache.lock_safe();
-                                                    let list = cache
-                                                        .entry(target)
-                                                        .or_insert_with(Vec::new);
-                                                    let ip = src_addr.ip().to_string();
-                                                    if !list.iter().any(
-                                                        |(existing_ip, existing_port)| {
-                                                            *existing_ip == ip
-                                                                && *existing_port == port
-                                                        },
-                                                    ) {
-                                                        list.push((ip, port));
+                                                    if cache.contains_key(&target)
+                                                        || cache.len() < MAX_DHT_TRACKED_HASHES
+                                                    {
+                                                        let list = cache
+                                                            .entry(target)
+                                                            .or_insert_with(Vec::new);
+                                                        let ip = src_addr.ip().to_string();
+                                                        if list.len() < MAX_DHT_PEERS_PER_HASH
+                                                            && !list.iter().any(
+                                                                |(existing_ip, existing_port)| {
+                                                                    *existing_ip == ip
+                                                                        && *existing_port == port
+                                                                },
+                                                            )
+                                                        {
+                                                            list.push((ip, port));
+                                                        }
                                                     }
                                                 }
 

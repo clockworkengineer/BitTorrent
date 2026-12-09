@@ -657,6 +657,13 @@ impl Peer {
                 self.peer_interested = false;
             }
             PeerMessage::Have(index) => {
+                if tc.number_of_pieces > 0 && (index as usize) >= tc.number_of_pieces {
+                    return Err(BitTorrentError::Protocol(alloc::format!(
+                        "Peer sent out-of-bounds HAVE index {} (total pieces: {})",
+                        index,
+                        tc.number_of_pieces
+                    )));
+                }
                 let was_new = !self.is_piece_on_remote_peer(index);
                 self.set_piece_on_remote_peer(index);
                 if was_new {
@@ -696,6 +703,28 @@ impl Peer {
                 }
             }
             PeerMessage::Bitfield(bitfield) => {
+                if tc.number_of_pieces > 0 {
+                    let expected_len = tc.number_of_pieces.div_ceil(8);
+                    if bitfield.len() != expected_len {
+                        return Err(BitTorrentError::Protocol(alloc::format!(
+                            "Peer sent bitfield of invalid length {} (expected {})",
+                            bitfield.len(),
+                            expected_len
+                        )));
+                    }
+                    let spare_bits = (expected_len * 8) - tc.number_of_pieces;
+                    if spare_bits > 0 {
+                        let spare_mask = (1u8 << spare_bits) - 1;
+                        if let Some(&last_byte) = bitfield.last() {
+                            if (last_byte & spare_mask) != 0 {
+                                return Err(BitTorrentError::Protocol(
+                                    "Peer sent bitfield with non-zero spare bits (BEP 3 violation)"
+                                        .into(),
+                                ));
+                            }
+                        }
+                    }
+                }
                 self.set_remote_bitfield(bitfield.to_vec());
                 tc.merge_piece_bitfield(self);
                 if let Some(ref listener) = self.event_listener {
@@ -776,9 +805,19 @@ impl Peer {
                 begin,
                 length,
             } => {
+                // Wire security bound: reject zero-length, oversized (> 128 KiB), or out-of-bounds block requests
+                const MAX_BLOCK_REQUEST_LEN: u32 = 128 * 1024;
+                let piece_len = tc.get_piece_length(index);
+                let valid_request = length > 0
+                    && length <= MAX_BLOCK_REQUEST_LEN
+                    && (begin as u64)
+                        .checked_add(length as u64)
+                        .map_or(false, |end| end <= piece_len as u64);
+
                 let is_allowed_fast =
                     self.supports_fast_extension && self.is_peer_allowed_fast(index, tc);
-                let can_serve = (!self.am_choking || is_allowed_fast)
+                let can_serve = valid_request
+                    && (!self.am_choking || is_allowed_fast)
                     && tc.is_piece_local(index)
                     && tc.can_upload_piece_to_peer(&self.ip, index);
 
@@ -856,8 +895,10 @@ impl Peer {
                             .and_then(|b| core::str::from_utf8(b).ok())
                             .and_then(|s| s.parse::<usize>().ok());
                         if let Some(size) = meta_size {
-                            self.metadata_size = Some(size);
-                            tc.metadata_size = Some(size);
+                            if size > 0 && size <= crate::network::metadata_fetcher::MAX_METADATA_SIZE {
+                                self.metadata_size = Some(size);
+                                tc.metadata_size = Some(size);
+                            }
                         }
                     }
                 } else if ext_id == 1
@@ -887,15 +928,23 @@ impl Peer {
                                         .and_then(|b| core::str::from_utf8(b).ok())
                                         .and_then(|s| s.parse::<usize>().ok());
                                     if let Some(size) = size_opt {
-                                        self.metadata_size = Some(size);
-                                        tc.metadata_size = Some(size);
+                                        if size > 0
+                                            && size
+                                                <= crate::network::metadata_fetcher::MAX_METADATA_SIZE
+                                        {
+                                            self.metadata_size = Some(size);
+                                            tc.metadata_size = Some(size);
+                                        }
                                     }
 
                                     let raw_data = &payload[consumed..];
                                     let expected_len = if let Some(total) = tc.metadata_size {
-                                        let offset = p as usize * 16384;
-                                        if offset < total {
-                                            (total - offset).min(16384)
+                                        if let Some(offset) = (p as usize).checked_mul(16384) {
+                                            if offset < total {
+                                                (total - offset).min(16384)
+                                            } else {
+                                                16384
+                                            }
                                         } else {
                                             16384
                                         }

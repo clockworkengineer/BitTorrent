@@ -313,6 +313,11 @@ impl UtpHeader {
         let packet_type = UtpPacketType::from_u8(type_ver >> 4)
             .ok_or_else(|| BitTorrentError::Parse("Invalid uTP packet type".into()))?;
         let version = type_ver & 0x0F;
+        if version != 1 {
+            return Err(BitTorrentError::Parse(
+                "Invalid uTP protocol version (expected 1)".into(),
+            ));
+        }
         let extension = buf[1];
         let connection_id = u16::from_be_bytes([buf[2], buf[3]]);
         let timestamp_us = u32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]]);
@@ -321,11 +326,17 @@ impl UtpHeader {
         let seq_nr = u16::from_be_bytes([buf[16], buf[17]]);
         let ack_nr = u16::from_be_bytes([buf[18], buf[19]]);
 
+        const MAX_UTP_EXTENSIONS: usize = 16;
         let mut extensions = Vec::new();
         let mut ext_type = extension;
         let mut offset = 20;
 
         while ext_type != 0 {
+            if extensions.len() >= MAX_UTP_EXTENSIONS {
+                return Err(BitTorrentError::Parse(
+                    "uTP extension chain length limit exceeded".into(),
+                ));
+            }
             if buf.len() < offset + 2 {
                 return Err(BitTorrentError::Parse(
                     "uTP extension header truncated".into(),
@@ -342,6 +353,12 @@ impl UtpHeader {
             let ext_data = &buf[offset..offset + ext_len];
             match ext_type {
                 UTP_EXT_SACK => {
+                    if ext_len < 4 || ext_len % 4 != 0 {
+                        return Err(BitTorrentError::Parse(
+                            "Invalid uTP SACK bitmask length (must be >= 4 and multiple of 4)"
+                                .into(),
+                        ));
+                    }
                     extensions.push(UtpExtension::SelectiveAck(ext_data.to_vec()));
                 }
                 _ => {

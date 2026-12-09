@@ -492,6 +492,13 @@ pub struct UreqHttpClient;
 #[cfg(all(feature = "std", feature = "http-tracker"))]
 impl HttpClient for UreqHttpClient {
     fn get(&self, url: &str) -> Result<alloc::vec::Vec<u8>, BitTorrentError> {
+        const MAX_HTTP_TRACKER_RESPONSE_BYTES: usize = 2 * 1024 * 1024; // 2 MiB
+        let lower = url.to_ascii_lowercase();
+        if !lower.starts_with("http://") && !lower.starts_with("https://") {
+            return Err(BitTorrentError::Parse(
+                "HTTP tracker URL must use http:// or https:// scheme".into(),
+            ));
+        }
         let response = ureq::get(url)
             .timeout(std::time::Duration::from_secs(5))
             .call()
@@ -500,8 +507,12 @@ impl HttpClient for UreqHttpClient {
         use std::io::Read;
         response
             .into_reader()
+            .take((MAX_HTTP_TRACKER_RESPONSE_BYTES + 1) as u64)
             .read_to_end(&mut body)
             .map_err(|err| BitTorrentError::Parse(err.to_string()))?;
+        if body.len() > MAX_HTTP_TRACKER_RESPONSE_BYTES {
+            return Err(BitTorrentError::MessageTooLarge(body.len()));
+        }
         Ok(body)
     }
 }

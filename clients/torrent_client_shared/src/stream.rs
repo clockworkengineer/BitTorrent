@@ -37,7 +37,12 @@ pub fn read_http_request<R: BufRead>(reader: &mut R) -> std::io::Result<Option<H
 
     let mut range_header = None;
     let mut header_line = String::new();
+    const MAX_HTTP_HEADERS: usize = 128;
+    let mut header_count = 0usize;
     loop {
+        if header_count >= MAX_HTTP_HEADERS {
+            return Ok(None);
+        }
         header_line.clear();
         if reader.read_line(&mut header_line)? == 0 {
             break;
@@ -46,6 +51,7 @@ pub fn read_http_request<R: BufRead>(reader: &mut R) -> std::io::Result<Option<H
         if trimmed.is_empty() {
             break;
         }
+        header_count += 1;
         if trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("range:") {
             range_header = Some(trimmed["range:".len()..].trim().to_string());
         }
@@ -148,7 +154,7 @@ pub fn serve_http_range_stream<R: Read + Seek, W: Write>(
 
     let range = parse_range_spec(range_header, total_len);
 
-    if range.start >= total_len {
+    if range.start >= total_len || range.start > range.end {
         let response = format!(
             "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{}\r\nContent-Length: 0\r\n\r\n",
             total_len
@@ -217,6 +223,44 @@ Connection: keep-alive\r\n\r\n",
     }
 
     Ok(())
+}
+
+/// Validates an HTTP `Host` header value against loopback origins to mitigate
+/// DNS Rebinding attacks (Transmission Project Zero 2018 / CWE-350).
+///
+/// Permits `localhost`, `127.0.0.1`, `[::1]`, and `0.0.0.0` (with an optional `:port`).
+pub fn is_allowed_local_host(host_header: &str) -> bool {
+    let trimmed = host_header.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let host_only = if trimmed.starts_with('[') {
+        // IPv6 literal, e.g. `[::1]` or `[::1]:8080`
+        match trimmed.find(']') {
+            Some(end) => {
+                let after = &trimmed[end + 1..];
+                if !after.is_empty()
+                    && (!after.starts_with(':') || after[1..].parse::<u16>().is_err())
+                {
+                    return false;
+                }
+                &trimmed[..=end]
+            }
+            None => return false,
+        }
+    } else if let Some((h, p)) = trimmed.rsplit_once(':') {
+        if p.parse::<u16>().is_err() {
+            return false;
+        }
+        h
+    } else {
+        trimmed
+    };
+
+    host_only.eq_ignore_ascii_case("localhost")
+        || host_only == "127.0.0.1"
+        || host_only == "[::1]"
+        || host_only == "0.0.0.0"
 }
 
 #[cfg(test)]
@@ -353,5 +397,61 @@ mod tests {
 
         let out_str = String::from_utf8_lossy(&out);
         assert!(out_str.starts_with("HTTP/1.1 416 Range Not Satisfiable\r\n"));
+    }
+
+    #[test]
+    fn test_vuln_serve_http_range_stream_inverted_range_returns_416() {
+        let data = vec![b'c'; 100];
+        let mut reader = Cursor::new(data);
+        let mut out = Vec::new();
+
+        serve_http_range_stream(
+            &mut out,
+            &mut reader,
+            "sample.mp4",
+            100,
+            false,
+            Some("bytes=80-20"),
+            |_, _| {},
+        )
+        .unwrap();
+
+        let out_str = String::from_utf8_lossy(&out);
+        assert!(
+            out_str.starts_with("HTTP/1.1 416 Range Not Satisfiable\r\n"),
+            "Inverted Range (start > end) must return 416, got: {}",
+            out_str
+        );
+    }
+
+    #[test]
+    fn test_vuln_dns_rebinding_host_header_validation() {
+        // Valid local hosts must be allowed
+        assert!(is_allowed_local_host("localhost"));
+        assert!(is_allowed_local_host("localhost:8080"));
+        assert!(is_allowed_local_host("127.0.0.1"));
+        assert!(is_allowed_local_host("127.0.0.1:8080"));
+        assert!(is_allowed_local_host("[::1]:8080"));
+
+        // External / DNS-rebound hosts must be rejected (Transmission DNS Rebinding / CWE-350)
+        assert!(!is_allowed_local_host(""));
+        assert!(!is_allowed_local_host("attacker.example.com"));
+        assert!(!is_allowed_local_host("attacker.example.com:8080"));
+        assert!(!is_allowed_local_host("localhost.attacker.com:8080"));
+        assert!(!is_allowed_local_host("127.0.0.1.evil.com:8080"));
+    }
+
+    #[test]
+    fn test_vuln_http_header_flood_rejected() {
+        let mut raw = String::from("GET /stream HTTP/1.1\r\n");
+        for i in 0..200 {
+            raw.push_str(&format!("X-Flood-{}: value\r\n", i));
+        }
+        raw.push_str("\r\n");
+        let mut cursor = Cursor::new(raw.as_bytes());
+        assert!(
+            read_http_request(&mut cursor).unwrap().is_none(),
+            "Excessive HTTP headers (> 128) must be rejected"
+        );
     }
 }

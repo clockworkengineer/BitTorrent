@@ -68,13 +68,15 @@ impl LsdListener {
 
                             if infohash_found {
                                 if let Some(p) = port {
-                                    let peer_ip = src.ip().to_string();
-                                    let _ = self.peer_tx.send(PeerDetails {
-                                        info_hash: self.info_hash.clone(),
-                                        peer_id: None,
-                                        ip: peer_ip,
-                                        port: p,
-                                    });
+                                    if p > 0 {
+                                        let peer_ip = src.ip().to_string();
+                                        let _ = self.peer_tx.send(PeerDetails {
+                                            info_hash: self.info_hash.clone(),
+                                            peer_id: None,
+                                            ip: peer_ip,
+                                            port: p,
+                                        });
+                                    }
                                 }
                             }
                         }

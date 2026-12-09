@@ -390,8 +390,22 @@ impl FastResumeData {
         let save_path_str = get_str(&root, b"save_path").unwrap_or_default();
         let save_path = PathBuf::from(save_path_str);
 
-        let num_pieces = get_int(&root, b"num_pieces").unwrap_or(0) as usize;
-        let piece_length = get_int(&root, b"piece_length").unwrap_or(0) as u32;
+        const MAX_FAST_RESUME_PIECES: u64 = 10_000_000;
+        let num_pieces_raw = get_int(&root, b"num_pieces").unwrap_or(0);
+        if num_pieces_raw < 0 || (num_pieces_raw as u64) > MAX_FAST_RESUME_PIECES {
+            return Err(BitTorrentError::Parse(
+                "Invalid or excessive 'num_pieces' in fast-resume data".into(),
+            ));
+        }
+        let num_pieces = num_pieces_raw as usize;
+
+        let piece_length_raw = get_int(&root, b"piece_length").unwrap_or(0);
+        if piece_length_raw < 0 || piece_length_raw > u32::MAX as i64 {
+            return Err(BitTorrentError::Parse(
+                "Invalid 'piece_length' in fast-resume data".into(),
+            ));
+        }
+        let piece_length = piece_length_raw as u32;
 
         // Extract bitfield: prefer "bitfield", fallback to "pieces"
         let bitfield = if let Some(bf) = get_bytes(&root, b"bitfield") {

@@ -196,6 +196,14 @@ fn download_segment(
     length: u32,
     timeout_secs: u64,
 ) -> Result<Vec<u8>, BitTorrentError> {
+    let lower = web_seed_url.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return Err(BitTorrentError::Parse(format!(
+            "WebSeed URL must use http:// or https:// scheme: {}",
+            web_seed_url
+        )));
+    }
+
     let target_url = if is_multi_file {
         // BEP 19: base URL + '/' + relative path (no leading slash)
         let base = web_seed_url.trim_end_matches('/');
@@ -217,8 +225,10 @@ fn download_segment(
             BitTorrentError::Parse(format!("WebSeed HTTP error: {}: {}", target_url, e))
         })?;
 
-    let mut data = Vec::new();
-    response.into_reader().read_to_end(&mut data)?;
+    let mut data = Vec::with_capacity(length as usize);
+    // Bound read to `length + 1` bytes to prevent OOM if a rogue WebSeed ignores Range headers
+    let mut limited = std::io::Read::take(response.into_reader(), length as u64 + 1);
+    std::io::Read::read_to_end(&mut limited, &mut data)?;
 
     if data.len() != length as usize {
         return Err(BitTorrentError::Parse(format!(

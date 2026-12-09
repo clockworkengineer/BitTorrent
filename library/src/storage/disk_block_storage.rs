@@ -34,7 +34,9 @@ impl DiskBlockStorage {
 
     /// Computes the total storage capacity represented by all files combined.
     pub fn total_capacity(&self) -> u64 {
-        self.files.iter().map(|f| f.length).sum()
+        self.files
+            .iter()
+            .fold(0u64, |acc, f| acc.saturating_add(f.length))
     }
 
     /// Resolves a global byte range into target files and their corresponding local file offsets.

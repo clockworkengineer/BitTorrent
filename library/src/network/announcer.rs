@@ -127,7 +127,9 @@ impl HttpAnnouncer {
                                             .unwrap_or(0);
                                     }
                                 }
-                                if peer.ip != tracker.ip
+                                if !peer.ip.is_empty()
+                                    && peer.port > 0
+                                    && peer.ip != tracker.ip
                                     && tracker.ipv6.as_deref() != Some(&peer.ip)
                                 {
                                     response.peer_list.push(peer);
@@ -146,6 +148,12 @@ impl HttpAnnouncer {
                     response.peer_list.append(&mut peers6);
                 }
             }
+            // Bound tracker peer list and filter invalid port-0 / empty-IP entries (CWE-770 / CWE-20)
+            const MAX_TRACKER_PEERS: usize = 1000;
+            response
+                .peer_list
+                .retain(|p| p.port > 0 && !p.ip.is_empty());
+            response.peer_list.truncate(MAX_TRACKER_PEERS);
             response.interval =
                 crate::bencode::Bencode::get_dictionary_entry_string(&decoded, "interval")
                     .unwrap_or_default()
@@ -170,9 +178,15 @@ impl HttpAnnouncer {
     pub fn build_announce_url(&self, tracker: &TrackerAnnounceContext) -> String {
         let info_hash = encode_binary(&tracker.info_hash);
         let peer_id = encode(&tracker.peer_id);
+        let sep = if tracker.tracker_url.contains('?') {
+            '&'
+        } else {
+            '?'
+        };
         let mut announce_url = format!(
-            "{}?info_hash={}&peer_id={}&port={}&compact={}&no_peer_id={}&uploaded={}&downloaded={}&left={}&ip={}&key={}&numwant={}",
+            "{}{}info_hash={}&peer_id={}&port={}&compact={}&no_peer_id={}&uploaded={}&downloaded={}&left={}&ip={}&key={}&numwant={}",
             tracker.tracker_url,
+            sep,
             info_hash,
             peer_id,
             tracker.port,
@@ -408,17 +422,28 @@ impl UdpAnnouncer {
     fn connect(&mut self) -> Result<(), BitTorrentError> {
         let transaction_id: u32 = rand::random();
         let reply = self.send_command(&self.build_connect_packet(transaction_id))?;
+        if reply.len() < 8 {
+            return Err(BitTorrentError::Parse(
+                "UDP connect response too short".into(),
+            ));
+        }
         if transaction_id != unpack_u32(&reply, 4) {
             return Err(BitTorrentError::Parse(
                 "UDP tracker transaction ID mismatch".into(),
             ));
         }
-        if unpack_u32(&reply, 0) == 0 {
+        let action = unpack_u32(&reply, 0);
+        if action == 0 {
+            if reply.len() < 16 {
+                return Err(BitTorrentError::Parse(
+                    "UDP connect response missing connection ID".into(),
+                ));
+            }
             self.connection_id = unpack_u64(&reply, 8);
             self.connected = true;
             self.connected_at = Some(Instant::now());
             Ok(())
-        } else if unpack_u32(&reply, 0) == 3 {
+        } else if action == 3 {
             let message = String::from_utf8_lossy(&reply[8..]).into_owned();
             Err(BitTorrentError::Parse(format!(
                 "UDP connect error: {}",
@@ -463,6 +488,11 @@ impl Announcer for UdpAnnouncer {
                 return Err(e);
             }
         };
+        if reply.len() < 8 {
+            return Err(BitTorrentError::Parse(
+                "UDP announce response too short".into(),
+            ));
+        }
         if transaction_id != unpack_u32(&reply, 4) {
             return Err(BitTorrentError::Parse(
                 "UDP announce transaction ID mismatch".into(),
@@ -471,6 +501,11 @@ impl Announcer for UdpAnnouncer {
         let mut response = AnnounceResponse::default();
         let action = unpack_u32(&reply, 0);
         if action == 1 {
+            if reply.len() < 20 {
+                return Err(BitTorrentError::Parse(
+                    "UDP announce response header too short".into(),
+                ));
+            }
             response.interval = unpack_u32(&reply, 8) as usize;
             response.incomplete = unpack_u32(&reply, 12) as usize;
             response.complete = unpack_u32(&reply, 16) as usize;
@@ -529,6 +564,11 @@ impl Announcer for UdpAnnouncer {
                 return Err(e);
             }
         };
+        if reply.len() < 8 {
+            return Err(BitTorrentError::Parse(
+                "UDP scrape response too short".into(),
+            ));
+        }
         if transaction_id != unpack_u32(&reply, 4) {
             return Err(BitTorrentError::Parse(
                 "UDP scrape transaction ID mismatch".into(),

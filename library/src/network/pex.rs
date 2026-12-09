@@ -189,6 +189,7 @@ impl PexMessage {
 
     /// Decodes a bencoded PEX message payload.
     pub fn decode(payload: &[u8], info_hash: &[u8]) -> Result<Self, BitTorrentError> {
+        const MAX_PEX_PEERS_PER_LIST: usize = 250;
         let bnode = Bencode::decode(payload)?;
         let mut msg = PexMessage::new();
 
@@ -197,8 +198,14 @@ impl PexMessage {
         if let Some(added_node) = bnode.dict_get(b"added") {
             if let Some(bytes) = added_node.as_string() {
                 for (idx, chunk) in bytes.chunks_exact(6).enumerate() {
-                    let ip = format!("{}.{}.{}.{}", chunk[0], chunk[1], chunk[2], chunk[3]);
+                    if msg.added_v4.len() >= MAX_PEX_PEERS_PER_LIST {
+                        break;
+                    }
                     let port = u16::from_be_bytes([chunk[4], chunk[5]]);
+                    if port == 0 {
+                        continue;
+                    }
+                    let ip = format!("{}.{}.{}.{}", chunk[0], chunk[1], chunk[2], chunk[3]);
                     let flag = added_flags_opt
                         .and_then(|f| f.get(idx).copied())
                         .unwrap_or(0);
@@ -219,8 +226,14 @@ impl PexMessage {
         if let Some(dropped_node) = bnode.dict_get(b"dropped") {
             if let Some(bytes) = dropped_node.as_string() {
                 for chunk in bytes.chunks_exact(6) {
-                    let ip = format!("{}.{}.{}.{}", chunk[0], chunk[1], chunk[2], chunk[3]);
+                    if msg.dropped_v4.len() >= MAX_PEX_PEERS_PER_LIST {
+                        break;
+                    }
                     let port = u16::from_be_bytes([chunk[4], chunk[5]]);
+                    if port == 0 {
+                        continue;
+                    }
+                    let ip = format!("{}.{}.{}.{}", chunk[0], chunk[1], chunk[2], chunk[3]);
                     msg.dropped_v4.push(PeerDetails {
                         info_hash: info_hash.to_vec(),
                         peer_id: None,
@@ -236,6 +249,13 @@ impl PexMessage {
         if let Some(added6_node) = bnode.dict_get(b"added6") {
             if let Some(bytes) = added6_node.as_string() {
                 for (idx, chunk) in bytes.chunks_exact(18).enumerate() {
+                    if msg.added_v6.len() >= MAX_PEX_PEERS_PER_LIST {
+                        break;
+                    }
+                    let port = u16::from_be_bytes([chunk[16], chunk[17]]);
+                    if port == 0 {
+                        continue;
+                    }
                     let mut octets = [0u8; 16];
                     octets.copy_from_slice(&chunk[0..16]);
                     #[cfg(feature = "std")]
@@ -243,7 +263,6 @@ impl PexMessage {
                     #[cfg(not(feature = "std"))]
                     let ip = format_ipv6_octets(&octets);
 
-                    let port = u16::from_be_bytes([chunk[16], chunk[17]]);
                     let flag = added6_flags_opt
                         .and_then(|f| f.get(idx).copied())
                         .unwrap_or(0);

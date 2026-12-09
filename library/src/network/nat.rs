@@ -172,10 +172,22 @@ pub fn parse_ssdp_location(response: &str) -> Option<String> {
 
 /// Parses a URL into (host, port, path) components.
 pub fn parse_url_components(url: &str) -> Result<(String, u16, String), BitTorrentError> {
-    let without_scheme = url
-        .strip_prefix("http://")
-        .or_else(|| url.strip_prefix("https://"))
-        .unwrap_or(url);
+    if url.contains('\r') || url.contains('\n') || url.contains('\0') {
+        return Err(BitTorrentError::Parse(
+            "UPnP URL contains disallowed control characters (CRLF/NUL)".into(),
+        ));
+    }
+    let without_scheme = if let Some(rest) = url.strip_prefix("http://") {
+        rest
+    } else if let Some(rest) = url.strip_prefix("https://") {
+        rest
+    } else if url.contains("://") {
+        return Err(BitTorrentError::Parse(
+            "UPnP URL must use http:// or https:// scheme".into(),
+        ));
+    } else {
+        url
+    };
 
     let (host_port, path) = match without_scheme.find('/') {
         Some(idx) => (&without_scheme[..idx], &without_scheme[idx..]),
@@ -290,6 +302,17 @@ pub fn fetch_http_resource(
     path: &str,
     timeout: Duration,
 ) -> Result<String, BitTorrentError> {
+    if host.contains('\r')
+        || host.contains('\n')
+        || host.contains('\0')
+        || path.contains('\r')
+        || path.contains('\n')
+        || path.contains('\0')
+    {
+        return Err(BitTorrentError::Parse(
+            "UPnP HTTP host or path contains disallowed control characters".into(),
+        ));
+    }
     use std::net::ToSocketAddrs;
     let addr_str = format!("{}:{}", host, port);
     let socket_addr = addr_str
@@ -318,8 +341,9 @@ pub fn fetch_http_resource(
         .write_all(request.as_bytes())
         .map_err(BitTorrentError::Io)?;
 
+    const MAX_UPNP_RESPONSE_BYTES: u64 = 256 * 1024; // 256 KiB cap
     let mut response = Vec::new();
-    let _ = stream.read_to_end(&mut response);
+    let _ = stream.take(MAX_UPNP_RESPONSE_BYTES).read_to_end(&mut response);
 
     let resp_str = String::from_utf8_lossy(&response);
     if let Some(body_start) = resp_str.find("\r\n\r\n") {

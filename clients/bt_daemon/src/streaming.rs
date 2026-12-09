@@ -164,10 +164,10 @@ Content-Length: {}\r\n\r\n{}",
     );
 }
 
-/// Starts the HTTP media streaming background listener on the given port.
+/// Starts the HTTP media streaming background listener on loopback (`127.0.0.1`) on the given port.
 pub fn start_stream_server(engine: Arc<Mutex<Engine>>, port: u16) {
     std::thread::spawn(move || {
-        let addr = format!("0.0.0.0:{}", port);
+        let addr = format!("127.0.0.1:{}", port);
         let listener = match TcpListener::bind(&addr) {
             Ok(l) => {
                 println!(

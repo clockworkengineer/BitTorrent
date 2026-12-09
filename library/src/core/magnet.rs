@@ -574,11 +574,19 @@ fn parse_base32_hash(b32: &str) -> Option<Vec<u8>> {
     if bytes.len() == 20 { Some(bytes) } else { None }
 }
 
+/// Maximum number of file indices expanded from a BEP 53 `so=` parameter
+/// to prevent CPU/memory exhaustion DoS from crafted huge ranges (e.g. `so=0-100000000`).
+pub const MAX_SELECT_ONLY_INDICES: usize = 10_000;
+
 /// Parses BEP 53 `so=` select-only file indices parameter.
 /// Supports single numbers (e.g. `0`, `2`) and inclusive ranges (e.g. `6-8`).
-/// Multiple comma-separated elements are parsed into a sorted, deduplicated vector.
+/// Multiple comma-separated elements are parsed into a sorted, deduplicated vector,
+/// bounded by [`MAX_SELECT_ONLY_INDICES`].
 pub fn parse_bep53_select_only(s: &str, output: &mut Vec<usize>) {
     for part in s.split(',') {
+        if output.len() >= MAX_SELECT_ONLY_INDICES {
+            break;
+        }
         let part = part.trim();
         if part.is_empty() {
             continue;
@@ -588,20 +596,19 @@ pub fn parse_bep53_select_only(s: &str, output: &mut Vec<usize>) {
             let end_str = part[dash_idx + 1..].trim();
             if let (Ok(start), Ok(end)) = (start_str.parse::<usize>(), end_str.parse::<usize>()) {
                 if start <= end {
-                    for idx in start..=end {
-                        if !output.contains(&idx) {
-                            output.push(idx);
-                        }
+                    let remaining = MAX_SELECT_ONLY_INDICES.saturating_sub(output.len());
+                    let count = end.saturating_sub(start).saturating_add(1).min(remaining);
+                    for offset in 0..count {
+                        output.push(start + offset);
                     }
                 }
             }
         } else if let Ok(idx) = part.parse::<usize>() {
-            if !output.contains(&idx) {
-                output.push(idx);
-            }
+            output.push(idx);
         }
     }
     output.sort_unstable();
+    output.dedup();
 }
 
 /// Formats a list of 0-based file indices into a canonical BEP 53 `so=` value string.

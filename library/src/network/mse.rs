@@ -49,10 +49,12 @@ impl Rc4 {
         for i in 0..256 {
             state[i] = i as u8;
         }
-        let mut j: u8 = 0;
-        for i in 0..256 {
-            j = j.wrapping_add(state[i]).wrapping_add(key[i % key.len()]);
-            state.swap(i, j as usize);
+        if !key.is_empty() {
+            let mut j: u8 = 0;
+            for i in 0..256 {
+                j = j.wrapping_add(state[i]).wrapping_add(key[i % key.len()]);
+                state.swap(i, j as usize);
+            }
         }
         Rc4 { state, i: 0, j: 0 }
     }
