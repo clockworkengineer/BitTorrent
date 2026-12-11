@@ -511,36 +511,76 @@ pub trait HttpClient: Send + Sync + std::fmt::Debug {
     }
 }
 
-/// Default HTTP client implementation using `ureq`.
+/// Default HTTP client implementation using `ureq` with HTTP redirects disabled (`redirects(0)`)
+/// to prevent SSRF via 30x redirects to internal/loopback/metadata endpoints (CWE-918).
 #[cfg(all(feature = "std", feature = "http-tracker"))]
 #[derive(Debug)]
 pub struct UreqHttpClient;
 
 #[cfg(all(feature = "std", feature = "http-tracker"))]
+fn ureq_execute_get(
+    agent: &ureq::Agent,
+    url: &str,
+    timeout: std::time::Duration,
+    range: Option<(u64, u64)>,
+    max_bytes: usize,
+) -> Result<alloc::vec::Vec<u8>, BitTorrentError> {
+    if url.contains('\r') || url.contains('\n') || url.contains('\0') {
+        return Err(BitTorrentError::Parse(
+            "HTTP URL contains disallowed control characters".into(),
+        ));
+    }
+    let lower = url.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return Err(BitTorrentError::Parse(alloc::format!(
+            "HTTP URL must use http:// or https:// scheme: {}",
+            url
+        )));
+    }
+    let mut req = agent
+        .get(url)
+        .timeout(timeout.max(std::time::Duration::from_secs(1)));
+    if let Some((start, end_inclusive)) = range {
+        req = req.set(
+            "Range",
+            &alloc::format!("bytes={}-{}", start, end_inclusive),
+        );
+    }
+    let response = req
+        .call()
+        .map_err(|err| BitTorrentError::Parse(err.to_string()))?;
+    let status = response.status();
+    if (300..400).contains(&status) {
+        return Err(BitTorrentError::Parse(alloc::format!(
+            "HTTP redirect ({}) blocked by SSRF redirect policy",
+            status
+        )));
+    }
+    let mut body = alloc::vec::Vec::new();
+    use std::io::Read;
+    response
+        .into_reader()
+        .take((max_bytes + 1) as u64)
+        .read_to_end(&mut body)
+        .map_err(|err| BitTorrentError::Parse(err.to_string()))?;
+    if body.len() > max_bytes {
+        return Err(BitTorrentError::MessageTooLarge(body.len()));
+    }
+    Ok(body)
+}
+
+#[cfg(all(feature = "std", feature = "http-tracker"))]
 impl HttpClient for UreqHttpClient {
     fn get(&self, url: &str) -> Result<alloc::vec::Vec<u8>, BitTorrentError> {
         const MAX_HTTP_TRACKER_RESPONSE_BYTES: usize = 2 * 1024 * 1024; // 2 MiB
-        let lower = url.to_ascii_lowercase();
-        if !lower.starts_with("http://") && !lower.starts_with("https://") {
-            return Err(BitTorrentError::Parse(
-                "HTTP tracker URL must use http:// or https:// scheme".into(),
-            ));
-        }
-        let response = ureq::get(url)
-            .timeout(std::time::Duration::from_secs(5))
-            .call()
-            .map_err(|err| BitTorrentError::Parse(err.to_string()))?;
-        let mut body = alloc::vec::Vec::new();
-        use std::io::Read;
-        response
-            .into_reader()
-            .take((MAX_HTTP_TRACKER_RESPONSE_BYTES + 1) as u64)
-            .read_to_end(&mut body)
-            .map_err(|err| BitTorrentError::Parse(err.to_string()))?;
-        if body.len() > MAX_HTTP_TRACKER_RESPONSE_BYTES {
-            return Err(BitTorrentError::MessageTooLarge(body.len()));
-        }
-        Ok(body)
+        let agent = ureq::AgentBuilder::new().redirects(0).build();
+        ureq_execute_get(
+            &agent,
+            url,
+            std::time::Duration::from_secs(5),
+            None,
+            MAX_HTTP_TRACKER_RESPONSE_BYTES,
+        )
     }
 
     fn get_range(
@@ -551,29 +591,85 @@ impl HttpClient for UreqHttpClient {
         timeout: std::time::Duration,
         max_bytes: usize,
     ) -> Result<alloc::vec::Vec<u8>, BitTorrentError> {
-        let lower = url.to_ascii_lowercase();
-        if !lower.starts_with("http://") && !lower.starts_with("https://") {
-            return Err(BitTorrentError::Parse(alloc::format!(
-                "HTTP range URL must use http:// or https:// scheme: {}",
-                url
-            )));
+        let agent = ureq::AgentBuilder::new().redirects(0).build();
+        ureq_execute_get(
+            &agent,
+            url,
+            timeout,
+            Some((start, end_inclusive)),
+            max_bytes,
+        )
+    }
+}
+
+/// Custom `ureq::Resolver` that rejects any DNS-resolved private, loopback, link-local,
+/// or cloud-metadata IP address at connect time (defending against DNS-rebinding / TOCTOU SSRF).
+#[cfg(all(feature = "std", feature = "http-tracker"))]
+struct PublicOnlyResolver;
+
+#[cfg(all(feature = "std", feature = "http-tracker"))]
+impl ureq::Resolver for PublicOnlyResolver {
+    fn resolve(&self, netloc: &str) -> std::io::Result<alloc::vec::Vec<std::net::SocketAddr>> {
+        use std::net::ToSocketAddrs;
+        let addrs: alloc::vec::Vec<std::net::SocketAddr> = netloc.to_socket_addrs()?.collect();
+        let public_addrs: alloc::vec::Vec<std::net::SocketAddr> = addrs
+            .into_iter()
+            .filter(|a| !crate::utils::util::is_private_or_loopback_ip(a.ip()))
+            .collect();
+        if public_addrs.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "SSRF guard: all resolved IP addresses are private, loopback, or link-local",
+            ));
         }
-        let response = ureq::get(url)
-            .timeout(timeout.max(std::time::Duration::from_secs(1)))
-            .set(
-                "Range",
-                &alloc::format!("bytes={}-{}", start, end_inclusive),
-            )
-            .call()
-            .map_err(|e| {
-                BitTorrentError::Parse(alloc::format!("HTTP range error: {}: {}", url, e))
-            })?;
-        let mut data = alloc::vec::Vec::with_capacity(max_bytes);
-        let mut limited = std::io::Read::take(response.into_reader(), max_bytes as u64 + 1);
-        std::io::Read::read_to_end(&mut limited, &mut data)?;
-        if data.len() > max_bytes {
-            return Err(BitTorrentError::MessageTooLarge(data.len()));
-        }
-        Ok(data)
+        Ok(public_addrs)
+    }
+}
+
+/// SSRF-hardened `HttpClient` that disables HTTP 30x redirects AND validates every
+/// DNS-resolved `SocketAddr` against [`crate::utils::util::is_private_or_loopback_ip`]
+/// at connect time to prevent DNS-rebinding / TOCTOU SSRF.
+#[cfg(all(feature = "std", feature = "http-tracker"))]
+#[derive(Debug)]
+pub struct PublicOnlyHttpClient;
+
+#[cfg(all(feature = "std", feature = "http-tracker"))]
+impl HttpClient for PublicOnlyHttpClient {
+    fn get(&self, url: &str) -> Result<alloc::vec::Vec<u8>, BitTorrentError> {
+        const MAX_HTTP_TRACKER_RESPONSE_BYTES: usize = 2 * 1024 * 1024; // 2 MiB
+        crate::utils::util::validate_public_http_url(url)?;
+        let agent = ureq::AgentBuilder::new()
+            .redirects(0)
+            .resolver(PublicOnlyResolver)
+            .build();
+        ureq_execute_get(
+            &agent,
+            url,
+            std::time::Duration::from_secs(5),
+            None,
+            MAX_HTTP_TRACKER_RESPONSE_BYTES,
+        )
+    }
+
+    fn get_range(
+        &self,
+        url: &str,
+        start: u64,
+        end_inclusive: u64,
+        timeout: std::time::Duration,
+        max_bytes: usize,
+    ) -> Result<alloc::vec::Vec<u8>, BitTorrentError> {
+        crate::utils::util::validate_public_http_url(url)?;
+        let agent = ureq::AgentBuilder::new()
+            .redirects(0)
+            .resolver(PublicOnlyResolver)
+            .build();
+        ureq_execute_get(
+            &agent,
+            url,
+            timeout,
+            Some((start, end_inclusive)),
+            max_bytes,
+        )
     }
 }

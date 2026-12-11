@@ -5,6 +5,57 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Parses and validates an incoming BEP 14 Local Service Discovery (LSD) UDP packet.
+///
+/// Requires a `BT-SEARCH * HTTP/1.1` request line, enforces a 1024-byte packet cap and
+/// 32-line header cap, verifies a matching `Infohash:` header, and returns `Some(port)`
+/// only when `port > 0`.
+pub fn parse_lsd_announcement(packet: &[u8], expected_infohash_hex: &str) -> Option<u16> {
+    const MAX_LSD_PACKET_BYTES: usize = 1024;
+    const MAX_LSD_HEADER_LINES: usize = 32;
+    if packet.is_empty() || packet.len() > MAX_LSD_PACKET_BYTES {
+        return None;
+    }
+    let msg = std::str::from_utf8(packet).ok()?;
+    let mut lines = msg.lines();
+    let first_line = lines.next()?.trim();
+    if !first_line.eq_ignore_ascii_case("BT-SEARCH * HTTP/1.1") {
+        return None;
+    }
+
+    let mut port: Option<u16> = None;
+    let mut infohash_found = false;
+    for (idx, line) in lines.enumerate() {
+        if idx >= MAX_LSD_HEADER_LINES {
+            break;
+        }
+        let line_trimmed = line.trim();
+        if line_trimmed.is_empty() {
+            break;
+        }
+        if let Some((name, val)) = line_trimmed.split_once(':') {
+            let name = name.trim();
+            let val = val.trim();
+            if name.eq_ignore_ascii_case("port") {
+                if let Ok(p) = val.parse::<u16>() {
+                    port = Some(p);
+                }
+            } else if name.eq_ignore_ascii_case("infohash")
+                && val.len() == expected_infohash_hex.len()
+                && val.eq_ignore_ascii_case(expected_infohash_hex)
+            {
+                infohash_found = true;
+            }
+        }
+    }
+
+    if infohash_found {
+        port.filter(|&p| p > 0)
+    } else {
+        None
+    }
+}
+
 pub struct LsdListener {
     info_hash: Vec<u8>,
     peer_tx: Sender<PeerDetails>,
@@ -40,45 +91,14 @@ impl LsdListener {
             loop {
                 match socket.recv_from(&mut buf) {
                     Ok((n, src)) => {
-                        if let Ok(msg) = std::str::from_utf8(&buf[..n]) {
-                            let mut port = None;
-                            let mut infohash_found = false;
-                            for line in msg.lines() {
-                                let line_trimmed = line.trim();
-                                if line_trimmed.len() >= 5
-                                    && line_trimmed[..5].eq_ignore_ascii_case("port:")
-                                {
-                                    if let Some(p_str) = line_trimmed.split(':').nth(1) {
-                                        if let Ok(p) = p_str.trim().parse::<u16>() {
-                                            port = Some(p);
-                                        }
-                                    }
-                                }
-                                if line_trimmed.len() >= 9
-                                    && line_trimmed[..9].eq_ignore_ascii_case("infohash:")
-                                {
-                                    if let Some(h_str) = line_trimmed.split(':').nth(1) {
-                                        if h_str.trim().eq_ignore_ascii_case(&expected_infohash_hex)
-                                        {
-                                            infohash_found = true;
-                                        }
-                                    }
-                                }
-                            }
-
-                            if infohash_found {
-                                if let Some(p) = port {
-                                    if p > 0 {
-                                        let peer_ip = src.ip().to_string();
-                                        let _ = self.peer_tx.send(PeerDetails {
-                                            info_hash: self.info_hash.clone(),
-                                            peer_id: None,
-                                            ip: peer_ip,
-                                            port: p,
-                                        });
-                                    }
-                                }
-                            }
+                        if let Some(p) = parse_lsd_announcement(&buf[..n], &expected_infohash_hex) {
+                            let peer_ip = src.ip().to_string();
+                            let _ = self.peer_tx.send(PeerDetails {
+                                info_hash: self.info_hash.clone(),
+                                peer_id: None,
+                                ip: peer_ip,
+                                port: p,
+                            });
                         }
                     }
                     Err(_) => break,

@@ -726,46 +726,133 @@ impl Dht {
     }
 }
 
-/// Decodes compact node representations into `DhtNode` objects.
-fn parse_compact_nodes_slice(bytes: &[u8]) -> Vec<DhtNode> {
+/// Maximum number of compact DHT nodes decoded from a single KRPC response (CWE-770).
+pub const MAX_DHT_COMPACT_NODES: usize = 64;
+
+/// Decodes compact IPv4 node representations into `DhtNode` objects, filtering out
+/// port-0, unspecified (`0.0.0.0`), multicast, and broadcast entries and capping at `MAX_DHT_COMPACT_NODES`.
+pub fn parse_compact_nodes_slice(bytes: &[u8]) -> Vec<DhtNode> {
     let mut nodes = Vec::new();
     let mut offset = 0;
-    while offset + 26 <= bytes.len() {
+    while offset + 26 <= bytes.len() && nodes.len() < MAX_DHT_COMPACT_NODES {
         let mut id = [0u8; 20];
         id.copy_from_slice(&bytes[offset..offset + 20]);
-        let ip = format!(
-            "{}.{}.{}.{}",
+        let ipv4 = std::net::Ipv4Addr::new(
             bytes[offset + 20],
             bytes[offset + 21],
             bytes[offset + 22],
-            bytes[offset + 23]
+            bytes[offset + 23],
         );
         let port = bytes[offset + 24..offset + 26]
             .try_into()
             .map(u16::from_be_bytes)
             .unwrap_or(0);
-        nodes.push(DhtNode { id, ip, port });
+        if port > 0 && !ipv4.is_unspecified() && !ipv4.is_multicast() && !ipv4.is_broadcast() {
+            nodes.push(DhtNode {
+                id,
+                ip: ipv4.to_string(),
+                port,
+            });
+        }
         offset += 26;
     }
     nodes
 }
 
-/// Decodes compact IPv6 node representations into `DhtNode` objects (BEP 32).
-fn parse_compact_ipv6_nodes_slice(bytes: &[u8]) -> Vec<DhtNode> {
+/// Decodes compact IPv6 node representations into `DhtNode` objects (BEP 32), filtering out
+/// port-0, unspecified (`::`), and multicast entries and capping at `MAX_DHT_COMPACT_NODES`.
+pub fn parse_compact_ipv6_nodes_slice(bytes: &[u8]) -> Vec<DhtNode> {
     let mut nodes = Vec::new();
     let mut offset = 0;
-    while offset + 38 <= bytes.len() {
+    while offset + 38 <= bytes.len() && nodes.len() < MAX_DHT_COMPACT_NODES {
         let mut id = [0u8; 20];
         id.copy_from_slice(&bytes[offset..offset + 20]);
         let mut ip_bytes = [0u8; 16];
         ip_bytes.copy_from_slice(&bytes[offset + 20..offset + 36]);
-        let ip = std::net::Ipv6Addr::from(ip_bytes).to_string();
+        let ipv6 = std::net::Ipv6Addr::from(ip_bytes);
         let port = bytes[offset + 36..offset + 38]
             .try_into()
             .map(u16::from_be_bytes)
             .unwrap_or(0);
-        nodes.push(DhtNode { id, ip, port });
+        if port > 0 && !ipv6.is_unspecified() && !ipv6.is_multicast() {
+            nodes.push(DhtNode {
+                id,
+                ip: ipv6.to_string(),
+                port,
+            });
+        }
         offset += 38;
     }
     nodes
+}
+
+/// Computes the CRC32C (Castagnoli, polynomial `0x82F63B78`) checksum required by BEP 42.
+fn crc32c(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &byte in data {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            if (crc & 1) != 0 {
+                crc = (crc >> 1) ^ 0x82F6_3B78;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    !crc
+}
+
+/// Computes the BEP 42 CRC32C prefix value for an external IP address and random seed byte.
+fn bep42_crc_for_ip(ip: std::net::IpAddr, rand_byte: u8) -> u32 {
+    let r = rand_byte & 0x07;
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let mut masked = v4.octets();
+            masked[0] &= 0x03;
+            masked[1] &= 0x0f;
+            masked[2] &= 0x3f;
+            masked[3] &= 0xff;
+            masked[0] |= r << 5;
+            crc32c(&masked)
+        }
+        std::net::IpAddr::V6(v6) => {
+            let mut masked = [0u8; 8];
+            let octets = v6.octets();
+            const MASK: [u8; 8] = [0x01, 0x03, 0x07, 0x0f, 0x1f, 0x3f, 0x7f, 0xff];
+            for i in 0..8 {
+                masked[i] = octets[i] & MASK[i];
+            }
+            masked[0] |= r << 5;
+            crc32c(&masked)
+        }
+    }
+}
+
+/// Generates a BEP 42 IP-bound DHT Node ID for Sybil/Eclipse attack resistance.
+pub fn generate_bep42_node_id(ip: std::net::IpAddr, rand_byte: u8) -> NodeId {
+    let crc = bep42_crc_for_ip(ip, rand_byte);
+    let mut id = [0u8; 20];
+    for slot in &mut id[3..19] {
+        *slot = rand::random();
+    }
+    id[0] = ((crc >> 24) & 0xff) as u8;
+    id[1] = ((crc >> 16) & 0xff) as u8;
+    id[2] = (((crc >> 8) & 0xf8) as u8) | (rand::random::<u8>() & 0x07);
+    id[19] = rand_byte;
+    id
+}
+
+/// Verifies whether a 20-byte DHT `node_id` satisfies BEP 42 for the peer's source `ip`.
+///
+/// Per BEP 42, private/local IPs are exempt from verification and return `true`.
+pub fn verify_bep42_node_id(ip: std::net::IpAddr, node_id: &NodeId) -> bool {
+    if crate::utils::util::is_private_or_loopback_ip(ip) {
+        return true;
+    }
+    let rand_byte = node_id[19];
+    let crc = bep42_crc_for_ip(ip, rand_byte);
+    let b0 = ((crc >> 24) & 0xff) as u8;
+    let b1 = ((crc >> 16) & 0xff) as u8;
+    let b2_hi = ((crc >> 8) & 0xf8) as u8;
+    node_id[0] == b0 && node_id[1] == b1 && (node_id[2] & 0xf8) == b2_hi
 }
