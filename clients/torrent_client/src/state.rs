@@ -225,17 +225,49 @@ pub fn get_available_disk_space(_path: &std::path::Path) -> Option<u64> {
     None
 }
 
+/// Resolves a configured download directory into an absolute, user-writable path.
+///
+/// When launched from a browser `magnet:` handler or OS file association on Windows,
+/// the current working directory may be a read-only location such as `C:\Program Files\BitTorrent`
+/// or `C:\Windows\System32`. Relative paths like `"downloads"` or `"."` would fail with
+/// `Access is denied (os error 5)`, so they are resolved against the user's Downloads directory.
+pub fn resolve_download_dir(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let default_dl = dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    if trimmed.is_empty() {
+        return default_dl.to_string_lossy().to_string();
+    }
+
+    let path = std::path::Path::new(trimmed);
+    if path.is_absolute() {
+        return trimmed.to_string();
+    }
+
+    let normalized_rel = trimmed
+        .trim_start_matches("./")
+        .trim_start_matches(".\\")
+        .trim_end_matches(['/', '\\']);
+    if normalized_rel.is_empty()
+        || normalized_rel == "."
+        || normalized_rel.eq_ignore_ascii_case("downloads")
+    {
+        default_dl.to_string_lossy().to_string()
+    } else {
+        default_dl
+            .join(normalized_rel)
+            .to_string_lossy()
+            .to_string()
+    }
+}
+
 /// Prepares an `AddTorrentModalState` by inspecting the provided torrent path or magnet link.
 pub fn inspect_torrent_for_modal(source: &str, default_download_dir: &str) -> AddTorrentModalState {
     let source_trimmed = source.trim();
     let is_mag = source_trimmed.starts_with("magnet:?");
-    let dir = if default_download_dir.is_empty() {
-        dirs::download_dir()
-            .map(|d| d.to_string_lossy().to_string())
-            .unwrap_or_else(|| ".".to_string())
-    } else {
-        default_download_dir.to_string()
-    };
+    let dir = resolve_download_dir(default_download_dir);
 
     let mut modal = AddTorrentModalState {
         source_path: source_trimmed.to_string(),
@@ -486,8 +518,12 @@ impl TorrentClientApp {
 
         if let Some(content) = content {
             if let Ok(state) = serde_json::from_str::<ClientState>(&content) {
-                self.download_dir = state.download_dir;
+                self.download_dir = resolve_download_dir(&state.download_dir);
                 self.settings = state.settings;
+                if !self.settings.default_download_dir.is_empty() {
+                    self.settings.default_download_dir =
+                        resolve_download_dir(&self.settings.default_download_dir);
+                }
                 if let Some(ref win) = state.window {
                     self.window_width = win.width;
                     self.window_height = win.height;
@@ -576,7 +612,7 @@ impl TorrentClientApp {
         let settings_clone = self.settings.clone();
         std::thread::spawn(move || {
             let torrent_path_buf = PathBuf::from(&torrent_path);
-            let download_dir_buf = PathBuf::from(&download_dir);
+            let download_dir_buf = PathBuf::from(resolve_download_dir(&download_dir));
             let session_id = if torrent_path.starts_with("magnet:?") {
                 if let Ok(mag) = bittorrent_rs::MagnetLink::parse(&torrent_path) {
                     mag.display_name

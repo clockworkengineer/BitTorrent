@@ -752,5 +752,33 @@ mod tests {
         assert!(modal.is_magnet);
         assert_eq!(modal.name, "Ubuntu ISO");
         assert!(modal.source_path.starts_with("magnet:?"));
+        assert!(
+            std::path::Path::new(&modal.download_dir).is_absolute(),
+            "Modal download_dir must be absolute (got {})",
+            modal.download_dir
+        );
+    }
+
+    #[test]
+    fn test_resolve_download_dir_handles_relative_and_empty_paths() {
+        for raw in ["", ".", "downloads", "./downloads", ".\\downloads"] {
+            let resolved = crate::state::resolve_download_dir(raw);
+            assert!(
+                std::path::Path::new(&resolved).is_absolute(),
+                "resolve_download_dir({:?}) must return an absolute path (got {:?})",
+                raw,
+                resolved
+            );
+        }
+
+        let sub = crate::state::resolve_download_dir("movies");
+        assert!(std::path::Path::new(&sub).is_absolute());
+        assert!(sub.ends_with("movies"));
+
+        #[cfg(windows)]
+        assert_eq!(
+            crate::state::resolve_download_dir(r"C:\Temp\Torrents"),
+            r"C:\Temp\Torrents"
+        );
     }
 }
