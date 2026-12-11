@@ -919,7 +919,14 @@ impl Peer {
                 }
             }
             PeerMessage::Suggest(index) => {
-                self.suggested_pieces.push(index);
+                const MAX_FAST_EXTENSION_PIECES: usize = 64;
+                if (index as usize) >= tc.number_of_pieces {
+                    self.protocol_strikes = self.protocol_strikes.saturating_add(1);
+                } else if self.suggested_pieces.len() < MAX_FAST_EXTENSION_PIECES
+                    && !self.suggested_pieces.contains(&index)
+                {
+                    self.suggested_pieces.push(index);
+                }
             }
             PeerMessage::HaveAll => {
                 self.peer_is_seed = true;
@@ -927,6 +934,12 @@ impl Peer {
                     self.remote_piece_bitfield = vec![0xFF; tc.bitfield.len()];
                 } else {
                     self.remote_piece_bitfield.fill(0xFF);
+                }
+                let rem = tc.number_of_pieces % 8;
+                if rem != 0 {
+                    if let Some(last) = self.remote_piece_bitfield.last_mut() {
+                        *last &= 0xFFu8 << (8 - rem);
+                    }
                 }
                 self.number_of_missing_pieces = 0;
                 tc.merge_piece_bitfield(self);
@@ -952,7 +965,14 @@ impl Peer {
                 tc.release_block_request(index, block_index);
             }
             PeerMessage::AllowedFast(index) => {
-                self.allowed_fast_pieces.push(index);
+                const MAX_FAST_EXTENSION_PIECES: usize = 64;
+                if (index as usize) >= tc.number_of_pieces {
+                    self.protocol_strikes = self.protocol_strikes.saturating_add(1);
+                } else if self.allowed_fast_pieces.len() < MAX_FAST_EXTENSION_PIECES
+                    && !self.allowed_fast_pieces.contains(&index)
+                {
+                    self.allowed_fast_pieces.push(index);
+                }
             }
             PeerMessage::HashRequest {
                 pieces_root,

@@ -118,17 +118,33 @@ impl TorrentBuilder {
     ///
     /// Files are sorted lexicographically by relative path to ensure deterministic layout.
     pub fn add_dir(mut self, root_dir: impl AsRef<Path>) -> Result<Self, std::io::Error> {
+        const MAX_DIR_DEPTH: usize = 64;
         let root = root_dir.as_ref();
         let mut file_paths = Vec::new();
-        let mut dir_stack = vec![root.to_path_buf()];
+        let mut dir_stack = vec![(root.to_path_buf(), 0usize)];
 
-        while let Some(current_dir) = dir_stack.pop() {
+        while let Some((current_dir, depth)) = dir_stack.pop() {
+            if depth > MAX_DIR_DEPTH {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!(
+                        "Directory nesting exceeds maximum allowed depth ({})",
+                        MAX_DIR_DEPTH
+                    ),
+                ));
+            }
             for entry in std::fs::read_dir(&current_dir)? {
                 let entry = entry?;
+                let file_type = entry.file_type()?;
+                // Security (CWE-59): do NOT follow symlinks to prevent external file exfiltration
+                // or infinite directory symlink loops when building `.torrent` archives.
+                if file_type.is_symlink() {
+                    continue;
+                }
                 let path = entry.path();
-                if path.is_dir() {
-                    dir_stack.push(path);
-                } else if path.is_file() {
+                if file_type.is_dir() {
+                    dir_stack.push((path, depth + 1));
+                } else if file_type.is_file() {
                     file_paths.push(path);
                 }
             }

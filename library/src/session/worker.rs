@@ -203,8 +203,8 @@ pub async fn perform_handshake(
         dec_hasher.update(b"receiver");
         let dec_key = dec_hasher.finalize();
 
-        let rc4_enc = crate::mse::Rc4::new(&enc_key);
-        let rc4_dec = crate::mse::Rc4::new(&dec_key);
+        let rc4_enc = crate::mse::Rc4::new_drop1024(&enc_key);
+        let rc4_dec = crate::mse::Rc4::new_drop1024(&dec_key);
         net.set_mse_ciphers(rc4_enc, rc4_dec);
         peer.lock_safe().network = Some(net.clone());
     }

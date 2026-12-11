@@ -59,6 +59,24 @@ impl Rc4 {
         Rc4 { state, i: 0, j: 0 }
     }
 
+    /// Creates an RC4 cipher initialized with `key` and discards the first 1024 bytes of
+    /// keystream (`RC4-drop1024`), as required by the BitTorrent MSE/PE specification to
+    /// mitigate Fluhrer-Mantin-Shamir initial keystream bias attacks (CWE-327).
+    pub fn new_drop1024(key: &[u8]) -> Self {
+        let mut rc4 = Self::new(key);
+        rc4.discard(1024);
+        rc4
+    }
+
+    /// Advances and discards `n` bytes of the RC4 keystream without encrypting external data.
+    pub fn discard(&mut self, n: usize) {
+        for _ in 0..n {
+            self.i = self.i.wrapping_add(1);
+            self.j = self.j.wrapping_add(self.state[self.i as usize]);
+            self.state.swap(self.i as usize, self.j as usize);
+        }
+    }
+
     /// Encrypts or decrypts the given byte slice **in place** using the RC4 keystream (PRGA).
     ///
     /// Each byte is XORed with the next byte of the pseudo-random keystream.
