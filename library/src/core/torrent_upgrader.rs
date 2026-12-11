@@ -12,6 +12,7 @@ use crate::util::info_hash_to_string;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+#[cfg(feature = "webrtc")]
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "std")]
@@ -20,7 +21,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Target format when converting or exporting torrents.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "webrtc", derive(Serialize, Deserialize))]
 pub enum TorrentExportFormat {
     /// Standard legacy BitTorrent v1 (SHA-1 piece hashes).
     V1,
@@ -52,7 +54,8 @@ impl TorrentExportFormat {
 }
 
 /// Detailed report generated following a torrent upgrade or export operation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "webrtc", derive(Serialize, Deserialize))]
 pub struct TorrentUpgradeReport {
     /// Name of the torrent.
     pub name: String,
@@ -273,11 +276,11 @@ impl TorrentUpgrader {
             params.push(format!("xt=urn:btmh:1220{}", v2));
         }
 
-        let encoded_name = urlencoding::encode(name);
+        let encoded_name = crate::core::magnet::percent_encode(name);
         params.push(format!("dn={}", encoded_name));
 
         for tr in trackers {
-            params.push(format!("tr={}", urlencoding::encode(tr)));
+            params.push(format!("tr={}", crate::core::magnet::percent_encode(tr)));
         }
 
         uri.push_str(&params.join("&"));

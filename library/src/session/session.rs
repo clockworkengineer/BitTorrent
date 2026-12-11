@@ -321,6 +321,7 @@ impl TorrentSession {
     /// Returns the number of newly added WebSeeds.
     pub fn inject_web_seeds(&mut self, web_seeds: Vec<String>) -> usize {
         let mut added = 0;
+        #[cfg(feature = "webseed")]
         let mut should_spawn_webseed = false;
         {
             let mut ctx = self.context.lock_safe();
@@ -329,6 +330,7 @@ impl TorrentSession {
                     added += 1;
                 }
             }
+            #[cfg(feature = "webseed")]
             if added > 0 && ctx.status == TorrentStatus::Downloading && !ctx.web_seeds.is_empty() {
                 should_spawn_webseed = true;
             }

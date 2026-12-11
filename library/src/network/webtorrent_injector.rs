@@ -11,7 +11,9 @@ use crate::utils::util::LockExt;
 use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec::Vec;
-use std::sync::{Arc, Mutex};
+#[cfg(feature = "webrtc")]
+use std::sync::Arc;
+use std::sync::Mutex;
 
 /// Canonical public WebTorrent WebSocket trackers used for browser-to-desktop cross-swarm bridging.
 pub const DEFAULT_WEBTORRENT_TRACKERS: &[&str] = &[

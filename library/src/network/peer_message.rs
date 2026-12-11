@@ -186,6 +186,132 @@ impl<'a> PeerMessage<'a> {
         }
     }
 
+    /// Encodes fixed-size control messages directly into a caller-provided 64-byte stack buffer
+    /// without heap allocation. Returns `Some(len)` for fixed-size messages or `None` for
+    /// variable-length payload messages (`Bitfield`, `Piece`, `Extended`, `Hashes`).
+    pub fn encode_to_stack(&self, buf: &mut [u8; 64]) -> Option<usize> {
+        let write_single = |buf: &mut [u8; 64], id: u8, val: u32| -> usize {
+            buf[0..4].copy_from_slice(&5u32.to_be_bytes());
+            buf[4] = id;
+            buf[5..9].copy_from_slice(&val.to_be_bytes());
+            9
+        };
+        let write_triple = |buf: &mut [u8; 64], id: u8, a: u32, b: u32, c: u32| -> usize {
+            buf[0..4].copy_from_slice(&13u32.to_be_bytes());
+            buf[4] = id;
+            buf[5..9].copy_from_slice(&a.to_be_bytes());
+            buf[9..13].copy_from_slice(&b.to_be_bytes());
+            buf[13..17].copy_from_slice(&c.to_be_bytes());
+            17
+        };
+        let write_hash_ctrl = |buf: &mut [u8; 64],
+                               id: u8,
+                               root: &[u8; 32],
+                               base_layer: u32,
+                               index: u32,
+                               length: u32,
+                               proof_layers: u32|
+         -> usize {
+            buf[0..4].copy_from_slice(&49u32.to_be_bytes());
+            buf[4] = id;
+            buf[5..37].copy_from_slice(root);
+            buf[37..41].copy_from_slice(&base_layer.to_be_bytes());
+            buf[41..45].copy_from_slice(&index.to_be_bytes());
+            buf[45..49].copy_from_slice(&length.to_be_bytes());
+            buf[49..53].copy_from_slice(&proof_layers.to_be_bytes());
+            53
+        };
+
+        match self {
+            PeerMessage::KeepAlive => {
+                buf[0..4].copy_from_slice(&[0, 0, 0, 0]);
+                Some(4)
+            }
+            PeerMessage::Choke => {
+                buf[0..5].copy_from_slice(&[0, 0, 0, 1, 0]);
+                Some(5)
+            }
+            PeerMessage::Unchoke => {
+                buf[0..5].copy_from_slice(&[0, 0, 0, 1, 1]);
+                Some(5)
+            }
+            PeerMessage::Interested => {
+                buf[0..5].copy_from_slice(&[0, 0, 0, 1, 2]);
+                Some(5)
+            }
+            PeerMessage::NotInterested => {
+                buf[0..5].copy_from_slice(&[0, 0, 0, 1, 3]);
+                Some(5)
+            }
+            PeerMessage::Have(index) => Some(write_single(buf, 4, *index)),
+            PeerMessage::Request {
+                index,
+                begin,
+                length,
+            } => Some(write_triple(buf, 6, *index, *begin, *length)),
+            PeerMessage::Cancel {
+                index,
+                begin,
+                length,
+            } => Some(write_triple(buf, 8, *index, *begin, *length)),
+            PeerMessage::Port(port) => {
+                buf[0..4].copy_from_slice(&3u32.to_be_bytes());
+                buf[4] = 9;
+                buf[5..7].copy_from_slice(&port.to_be_bytes());
+                Some(7)
+            }
+            PeerMessage::Suggest(index) => Some(write_single(buf, 13, *index)),
+            PeerMessage::HaveAll => {
+                buf[0..5].copy_from_slice(&[0, 0, 0, 1, 14]);
+                Some(5)
+            }
+            PeerMessage::HaveNone => {
+                buf[0..5].copy_from_slice(&[0, 0, 0, 1, 15]);
+                Some(5)
+            }
+            PeerMessage::Reject {
+                index,
+                begin,
+                length,
+            } => Some(write_triple(buf, 16, *index, *begin, *length)),
+            PeerMessage::AllowedFast(index) => Some(write_single(buf, 17, *index)),
+            PeerMessage::HashRequest {
+                pieces_root,
+                base_layer,
+                index,
+                length,
+                proof_layers,
+            } => Some(write_hash_ctrl(
+                buf,
+                21,
+                pieces_root,
+                *base_layer,
+                *index,
+                *length,
+                *proof_layers,
+            )),
+            PeerMessage::HashReject {
+                pieces_root,
+                base_layer,
+                index,
+                length,
+                proof_layers,
+            } => Some(write_hash_ctrl(
+                buf,
+                23,
+                pieces_root,
+                *base_layer,
+                *index,
+                *length,
+                *proof_layers,
+            )),
+            PeerMessage::Bitfield(_)
+            | PeerMessage::Piece { .. }
+            | PeerMessage::Extended { .. }
+            | PeerMessage::Hashes { .. } => None,
+        }
+    }
+
     /// Decodes a wire-format message payload (excluding the 4-byte length prefix) into a `PeerMessage`.
     pub fn decode(buffer: &'a [u8]) -> Result<Self, BitTorrentError> {
         if buffer.is_empty() {

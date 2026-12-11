@@ -62,6 +62,15 @@ impl AsyncSocket for EncryptedSocket {
 
     async fn write(&self, buf: &[u8]) -> Result<usize, BitTorrentError> {
         use crate::utils::util::LockExt;
+        if buf.len() <= 64 {
+            let mut stack_buf = [0u8; 64];
+            stack_buf[..buf.len()].copy_from_slice(buf);
+            {
+                let mut enc_guard = self.rc4_encrypt.lock_safe();
+                enc_guard.encrypt(&mut stack_buf[..buf.len()]);
+            }
+            return Box::pin(self.inner.write(&stack_buf[..buf.len()])).await;
+        }
         let mut encrypted = buf.to_vec();
         {
             let mut enc_guard = self.rc4_encrypt.lock_safe();
@@ -149,7 +158,9 @@ impl PeerNetwork {
                     if is_timeout_or_wouldblock && offset > 0 && retries < 15 {
                         retries += 1;
                         #[cfg(feature = "std")]
-                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        std::thread::sleep(std::time::Duration::from_millis(
+                            1u64 << (retries - 1).min(4),
+                        ));
                         continue;
                     }
                     return Err(err);
@@ -199,7 +210,9 @@ impl PeerNetwork {
                     if is_timeout_or_wouldblock && retries < 3 {
                         retries += 1;
                         #[cfg(feature = "std")]
-                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        std::thread::sleep(std::time::Duration::from_millis(
+                            1u64 << (retries - 1).min(4),
+                        ));
                         continue;
                     }
                     return Err(err);
@@ -215,10 +228,15 @@ impl PeerNetwork {
         Ok((info_hash.to_vec(), peer_id.to_vec(), reserved))
     }
 
-    /// Encodes and writes a high-level `PeerMessage` to the stream.
+    /// Encodes and writes a high-level `PeerMessage` to the stream, using a zero-allocation
+    /// stack buffer for fixed-size control messages.
     pub async fn write_message(&self, message: PeerMessage<'_>) -> Result<usize, BitTorrentError> {
+        let mut stack_buf = [0u8; 64];
+        if let Some(len) = message.encode_to_stack(&mut stack_buf) {
+            return self.write(&stack_buf[..len]).await;
+        }
         let buffer = message.encode();
-        Ok(self.write(&buffer).await?)
+        self.write(&buffer).await
     }
 
     /// Reads the next message length prefix and body from the stream, returning the decoded `PeerMessage`.
@@ -276,7 +294,9 @@ impl PeerNetwork {
                     if is_timeout_or_wouldblock && retries < 15 {
                         retries += 1;
                         #[cfg(feature = "std")]
-                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        std::thread::sleep(std::time::Duration::from_millis(
+                            1u64 << (retries - 1).min(4),
+                        ));
                         continue;
                     }
                     return Err(BitTorrentError::Parse(alloc::format!(

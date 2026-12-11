@@ -7,8 +7,8 @@ edition = "2024"
 workspace = true
 
 [dependencies]
-axum = { version = "0.7", features = ["ws", "multipart"] }
-tokio = { version = "1.35", features = ["full"] }
+axum = { version = "0.7", default-features = false, features = ["ws", "http1", "json", "query", "tokio"] }
+tokio = { version = "1.35", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 rand = "0.8"

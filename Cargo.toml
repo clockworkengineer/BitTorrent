@@ -167,11 +167,14 @@ empty_line_after_doc_comments = "allow"
 doc_markdown = "allow"
 
 [profile.release]
-opt-level = 3
+opt-level = "z"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[profile.release.package.bittorrent-rs]
+opt-level = 3
 
 [profile.release-small]
 inherits = "release"

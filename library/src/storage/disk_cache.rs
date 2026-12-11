@@ -153,15 +153,30 @@ impl CachedBlockStorage {
     }
 
     /// Flushes all dirty blocks, coalescing contiguous ranges into sequential writes.
+    ///
+    /// Releases the internal cache mutex while writing coalesced chunks to underlying storage
+    /// so concurrent peer reads/writes are not stalled by disk I/O.
     pub fn flush_all(&self) -> Result<(), BitTorrentError> {
-        let mut state = self.state.lock_safe();
-        self.flush_internal(&mut state, None)
+        self.flush_unlocked(None)
     }
 
     /// Flushes all dirty blocks falling within a specific byte offset range.
     pub fn flush_range(&self, start: u64, length: u64) -> Result<(), BitTorrentError> {
+        self.flush_unlocked(Some((start, start.saturating_add(length))))
+    }
+
+    fn flush_unlocked(&self, range_filter: Option<(u64, u64)>) -> Result<(), BitTorrentError> {
+        let (chunks, flushed_offsets) = {
+            let state = self.state.lock_safe();
+            self.collect_dirty_chunks(&state, range_filter)
+        };
+        if chunks.is_empty() {
+            return Ok(());
+        }
+        self.write_chunks_to_storage(chunks)?;
         let mut state = self.state.lock_safe();
-        self.flush_internal(&mut state, Some((start, start.saturating_add(length))))
+        self.mark_flushed_clean(&mut state, &flushed_offsets);
+        Ok(())
     }
 
     /// Flushes all dirty blocks associated with a specific torrent piece index.
@@ -212,24 +227,24 @@ impl CachedBlockStorage {
         state.current_dirty_bytes = 0;
     }
 
-    /// Internal worker that finds dirty blocks, coalesces contiguous sequences, and writes them to storage.
-    fn flush_internal(
+    /// Collects and coalesces dirty blocks in one sorted pass, using `BTreeMap::range`
+    /// (`O(log N + K)`) when `range_filter` is specified instead of scanning the entire cache.
+    fn collect_dirty_chunks(
         &self,
-        state: &mut CacheState,
+        state: &CacheState,
         range_filter: Option<(u64, u64)>,
-    ) -> Result<(), BitTorrentError> {
-        // Coalesce contiguous dirty blocks directly in one pass (BTreeMap is already sorted by offset)
+    ) -> (Vec<(u64, Vec<u8>)>, Vec<u64>) {
         let mut chunks: Vec<(u64, Vec<u8>)> = Vec::new();
         let mut flushed_offsets: Vec<u64> = Vec::new();
 
-        for (&offset, block) in state.blocks.iter() {
+        let mut push_block = |offset: u64, block: &CacheBlock| {
             if !block.dirty {
-                continue;
+                return;
             }
             if let Some((range_start, range_end)) = range_filter {
                 let block_end = offset.saturating_add(block.data.len() as u64);
                 if block_end <= range_start || offset >= range_end {
-                    continue;
+                    return;
                 }
             }
             flushed_offsets.push(offset);
@@ -237,20 +252,33 @@ impl CachedBlockStorage {
                 let last_end = *last_offset + last_data.len() as u64;
                 if offset == last_end {
                     last_data.extend_from_slice(&block.data);
-                    continue;
+                    return;
                 }
             }
             let mut chunk_buf = self.pool.acquire(block.data.len());
             chunk_buf.clear();
             chunk_buf.extend_from_slice(&block.data);
             chunks.push((offset, chunk_buf));
+        };
+
+        if let Some((range_start, range_end)) = range_filter {
+            // Include any single predecessor block starting before `range_start` that overlaps it
+            if let Some((&prev_off, prev_block)) = state.blocks.range(..range_start).next_back() {
+                push_block(prev_off, prev_block);
+            }
+            for (&offset, block) in state.blocks.range(range_start..range_end) {
+                push_block(offset, block);
+            }
+        } else {
+            for (&offset, block) in state.blocks.iter() {
+                push_block(offset, block);
+            }
         }
 
-        if chunks.is_empty() {
-            return Ok(());
-        }
+        (chunks, flushed_offsets)
+    }
 
-        // Write each coalesced chunk to underlying storage
+    fn write_chunks_to_storage(&self, chunks: Vec<(u64, Vec<u8>)>) -> Result<(), BitTorrentError> {
         for (start_offset, coalesced_data) in chunks {
             self.inner.write_block(start_offset, &coalesced_data)?;
             self.coalesced_write_operations
@@ -259,10 +287,12 @@ impl CachedBlockStorage {
                 .fetch_add(coalesced_data.len() as u64, Ordering::Relaxed);
             self.pool.release(coalesced_data);
         }
+        Ok(())
+    }
 
-        // Mark flushed blocks as clean in the cache
+    fn mark_flushed_clean(&self, state: &mut CacheState, flushed_offsets: &[u64]) {
         let mut bytes_flushed_total = 0usize;
-        for offset in flushed_offsets {
+        for &offset in flushed_offsets {
             if let Some(block) = state.blocks.get_mut(&offset) {
                 if block.dirty {
                     block.dirty = false;
@@ -270,11 +300,24 @@ impl CachedBlockStorage {
                 }
             }
         }
-
         state.current_dirty_bytes = state
             .current_dirty_bytes
             .saturating_sub(bytes_flushed_total);
         self.flushes_performed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Internal worker used during eviction when `state` is already mutably borrowed.
+    fn flush_internal(
+        &self,
+        state: &mut CacheState,
+        range_filter: Option<(u64, u64)>,
+    ) -> Result<(), BitTorrentError> {
+        let (chunks, flushed_offsets) = self.collect_dirty_chunks(state, range_filter);
+        if chunks.is_empty() {
+            return Ok(());
+        }
+        self.write_chunks_to_storage(chunks)?;
+        self.mark_flushed_clean(state, &flushed_offsets);
         Ok(())
     }
 

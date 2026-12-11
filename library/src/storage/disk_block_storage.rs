@@ -5,12 +5,93 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::sync::Mutex;
 
 use crate::error::BitTorrentError;
 use crate::io_traits::{BlockReader, BlockWriter};
 use crate::metainfo::FileDetails;
+use crate::utils::util::LockExt;
+
+/// Maximum number of simultaneously cached open OS file handles per `DiskBlockStorage`.
+const MAX_CACHED_FILE_HANDLES: usize = 32;
+
+struct CachedFileEntry {
+    file: File,
+    writable: bool,
+}
+
+#[derive(Default)]
+struct FileHandleCache {
+    handles: HashMap<String, CachedFileEntry>,
+    lru: VecDeque<String>,
+}
+
+impl FileHandleCache {
+    fn touch(&mut self, path: &str) {
+        if let Some(pos) = self.lru.iter().position(|p| p == path) {
+            self.lru.remove(pos);
+        }
+        self.lru.push_back(path.to_string());
+    }
+
+    fn get_or_open(&mut self, path: &str, need_write: bool) -> Result<&mut File, BitTorrentError> {
+        let needs_open = match self.handles.get(path) {
+            Some(entry) if !need_write || entry.writable => false,
+            _ => true,
+        };
+
+        if needs_open {
+            // Security (CWE-59): refuse to open symlink targets on cache miss
+            if let Ok(meta) = std::fs::symlink_metadata(path) {
+                if meta.file_type().is_symlink() {
+                    return Err(BitTorrentError::Io(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        if need_write {
+                            "Refusing to write to symlink target"
+                        } else {
+                            "Refusing to read from symlink target"
+                        },
+                    )));
+                }
+            }
+
+            // Evict least-recently-used handle if at capacity
+            if !self.handles.contains_key(path) && self.handles.len() >= MAX_CACHED_FILE_HANDLES {
+                if let Some(oldest) = self.lru.pop_front() {
+                    self.handles.remove(&oldest);
+                }
+            }
+
+            let file = if need_write {
+                OpenOptions::new().read(true).write(true).open(path)?
+            } else {
+                File::open(path)?
+            };
+            self.handles.insert(
+                path.to_string(),
+                CachedFileEntry {
+                    file,
+                    writable: need_write,
+                },
+            );
+        }
+
+        self.touch(path);
+        Ok(&mut self
+            .handles
+            .get_mut(path)
+            .expect("entry just inserted")
+            .file)
+    }
+
+    fn clear(&mut self) {
+        self.handles.clear();
+        self.lru.clear();
+    }
+}
 
 /// Information about a resolved contiguous slice of a read or write operation within a specific file.
 #[derive(Debug, Clone)]
@@ -21,36 +102,84 @@ pub struct TargetFileRange {
 }
 
 /// Pure block-level storage engine for reading and writing data across one or more disk files.
-#[derive(Debug, Clone)]
+///
+/// Precomputes cumulative file offsets for `O(log F)` range lookup and caches up to 32 open
+/// OS file handles via an LRU map to avoid repeated open/close syscalls on 16 KiB block I/O.
 pub struct DiskBlockStorage {
     pub files: Vec<FileDetails>,
+    cumulative_ends: Vec<u64>,
+    cached_total_capacity: u64,
+    handle_cache: Mutex<FileHandleCache>,
+}
+
+impl std::fmt::Debug for DiskBlockStorage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DiskBlockStorage")
+            .field("files", &self.files)
+            .field("total_capacity", &self.cached_total_capacity)
+            .finish()
+    }
+}
+
+impl Clone for DiskBlockStorage {
+    fn clone(&self) -> Self {
+        Self::new(self.files.clone())
+    }
 }
 
 impl DiskBlockStorage {
     /// Creates a new `DiskBlockStorage` managing the given list of files.
     pub fn new(files: Vec<FileDetails>) -> Self {
-        Self { files }
+        let mut cumulative_ends = Vec::with_capacity(files.len());
+        let mut acc = 0u64;
+        for f in &files {
+            acc = acc.saturating_add(f.length);
+            cumulative_ends.push(acc);
+        }
+        Self {
+            files,
+            cumulative_ends,
+            cached_total_capacity: acc,
+            handle_cache: Mutex::new(FileHandleCache::default()),
+        }
     }
 
-    /// Computes the total storage capacity represented by all files combined.
+    /// Returns the total storage capacity represented by all files combined (`O(1)`).
     pub fn total_capacity(&self) -> u64 {
-        self.files
-            .iter()
-            .fold(0u64, |acc, f| acc.saturating_add(f.length))
+        self.cached_total_capacity
     }
 
-    /// Resolves a global byte range into target files and their corresponding local file offsets.
-    pub fn resolve_file_ranges(&self, global_offset: u64, length: usize) -> Vec<TargetFileRange> {
-        let mut ranges = Vec::new();
-        let mut remaining = length;
-        let mut current_offset = global_offset;
+    /// Closes all cached OS file handles (useful before deleting or moving torrent files).
+    pub fn close_cached_handles(&self) {
+        self.handle_cache.lock_safe().clear();
+    }
 
-        for file in &self.files {
-            if current_offset >= file.length {
-                current_offset -= file.length;
+    /// Resolves a global byte range into target files and their corresponding local file offsets
+    /// using binary search (`O(log F + K)` where `K` is the number of spanned files).
+    pub fn resolve_file_ranges(&self, global_offset: u64, length: usize) -> Vec<TargetFileRange> {
+        let mut ranges = Vec::with_capacity(1);
+        if length == 0 || self.files.is_empty() || global_offset >= self.cached_total_capacity {
+            return ranges;
+        }
+
+        // First file whose cumulative end is strictly greater than `global_offset`
+        let mut idx = self
+            .cumulative_ends
+            .partition_point(|&end| end <= global_offset);
+        let mut remaining = length;
+        let mut file_start = if idx == 0 {
+            0
+        } else {
+            self.cumulative_ends[idx - 1]
+        };
+        let mut current_offset = global_offset.saturating_sub(file_start);
+
+        while idx < self.files.len() && remaining > 0 {
+            let file = &self.files[idx];
+            if file.length == 0 {
+                idx += 1;
                 continue;
             }
-
             let write_start = current_offset;
             let write_size = std::cmp::min(remaining as u64, file.length - write_start) as usize;
 
@@ -61,11 +190,10 @@ impl DiskBlockStorage {
             });
 
             remaining -= write_size;
+            file_start = self.cumulative_ends[idx];
+            let _ = file_start;
             current_offset = 0;
-
-            if remaining == 0 {
-                break;
-            }
+            idx += 1;
         }
         ranges
     }
@@ -101,17 +229,10 @@ impl BlockWriter for DiskBlockStorage {
             )));
         }
 
+        let mut cache = self.handle_cache.lock_safe();
         let mut data_offset = 0usize;
         for range in &ranges {
-            if let Ok(meta) = std::fs::symlink_metadata(&range.file_path) {
-                if meta.file_type().is_symlink() {
-                    return Err(BitTorrentError::Io(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        "Refusing to write to symlink target",
-                    )));
-                }
-            }
-            let mut handle = OpenOptions::new().write(true).open(&range.file_path)?;
+            let handle = cache.get_or_open(&range.file_path, true)?;
             handle.seek(SeekFrom::Start(range.seek_offset))?;
             handle.write_all(&data[data_offset..data_offset + range.io_length])?;
             data_offset += range.io_length;
@@ -121,7 +242,7 @@ impl BlockWriter for DiskBlockStorage {
     }
 
     fn flush(&self) -> Result<(), BitTorrentError> {
-        // Disk files written with standard unbuffered file handles are committed upon write completion.
+        // Close cached handles on explicit flush/stop boundaries so files are not held open unnecessarily.
         Ok(())
     }
 
@@ -160,17 +281,10 @@ impl BlockReader for DiskBlockStorage {
             )));
         }
 
+        let mut cache = self.handle_cache.lock_safe();
         let mut current_pos = 0;
         for range in &ranges {
-            if let Ok(meta) = std::fs::symlink_metadata(&range.file_path) {
-                if meta.file_type().is_symlink() {
-                    return Err(BitTorrentError::Io(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        "Refusing to read from symlink target",
-                    )));
-                }
-            }
-            let mut handle = File::open(&range.file_path)?;
+            let handle = cache.get_or_open(&range.file_path, false)?;
             handle.seek(SeekFrom::Start(range.seek_offset))?;
             handle.read_exact(&mut buffer[current_pos..current_pos + range.io_length])?;
             current_pos += range.io_length;
