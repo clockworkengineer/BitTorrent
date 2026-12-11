@@ -2,7 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-11
+
+### Added
+- **Workspace Version Bump**: Bumped workspace crates, clients, examples, packaging manifests, and UI dialogs from `0.3.0` to `0.4.0`.
+
+### Fixed
+- **Desktop Client (`torrent_client`)**: Fixed browser `magnet:` link and OS `.torrent` file association launches not opening the Add Torrent modal on single-argument startup, and resolved relative `download_dir` paths against the user's `Downloads` folder to prevent `Access is denied (os error 5)` when launched from read-only install directories.
 
 ### Security
 - **CVE & Protocol Vulnerability Remediation (49-Test Security Suite)**:

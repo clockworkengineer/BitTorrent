@@ -6,8 +6,8 @@ We take security seriously. We provide security patches and updates for the foll
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.3.x   | :white_check_mark: |
-| < 0.3   | :x:                |
+| 0.4.x   | :white_check_mark: |
+| < 0.4   | :x:                |
 
 ## Security Architecture & Continuous Auditing
 

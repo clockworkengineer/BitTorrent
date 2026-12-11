@@ -350,7 +350,7 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
 name = "bittorrent-rs"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "crypto-bigint",
  "futures",
@@ -440,7 +440,7 @@ dependencies = [
 
 [[package]]
 name = "bt_daemon"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bittorrent-rs",
  "ctrlc",
@@ -454,7 +454,7 @@ dependencies = [
 
 [[package]]
 name = "bt_webui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "rand",
@@ -1865,7 +1865,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "magnet_dht_example"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bittorrent-rs",
 ]
@@ -2454,7 +2454,7 @@ checksum = "22686f4785f02a4fcc856d3b3bb19bf6c8160d103f7a99cc258bddd0251dc7f2"
 
 [[package]]
 name = "port_mapping_example"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bittorrent-rs",
 ]
@@ -2747,7 +2747,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "selective_download_example"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bittorrent-rs",
 ]
@@ -3056,7 +3056,7 @@ dependencies = [
 
 [[package]]
 name = "sync_hub"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bittorrent-rs",
  "futures",
@@ -3226,7 +3226,7 @@ dependencies = [
 
 [[package]]
 name = "torrent_client"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bittorrent-rs",
  "dirs",
@@ -3242,7 +3242,7 @@ dependencies = [
 
 [[package]]
 name = "torrent_client_shared"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bittorrent-rs",
  "serde",
@@ -3251,7 +3251,7 @@ dependencies = [
 
 [[package]]
 name = "torrent_creator_example"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bittorrent-rs",
  "urlencoding",
@@ -3259,28 +3259,28 @@ dependencies = [
 
 [[package]]
 name = "torrent_fast_resume_example"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bittorrent-rs",
 ]
 
 [[package]]
 name = "torrent_info_example"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bittorrent-rs",
 ]
 
 [[package]]
 name = "torrent_session_example"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bittorrent-rs",
 ]
 
 [[package]]
 name = "torrent_stream_example"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bittorrent-rs",
 ]
