@@ -380,7 +380,17 @@ impl Tracker {
         let mut combined_response: Option<AnnounceResponse> = None;
         let mut last_error = None;
         let original_tracker_url = self.tracker_url.clone();
+        let block_private_ips = self.tc.lock_safe().config.block_private_tracker_ips;
         for tracker_url in &self.tracker_urls.clone() {
+            if block_private_ips {
+                let lower = tracker_url.to_ascii_lowercase();
+                if lower.starts_with("http://") || lower.starts_with("https://") {
+                    if let Err(err) = crate::util::validate_public_http_url(tracker_url) {
+                        last_error = Some(err);
+                        continue;
+                    }
+                }
+            }
             self.tracker_url = tracker_url.clone();
             if tracker_url != &original_tracker_url {
                 match AnnouncerFactory::create_announcer(tracker_url) {
@@ -577,7 +587,17 @@ impl Tracker {
     pub fn scrape(&mut self) -> Result<ScrapeResponse, BitTorrentError> {
         let mut last_error = None;
         let original_tracker_url = self.tracker_url.clone();
+        let block_private_ips = self.tc.lock_safe().config.block_private_tracker_ips;
         for tracker_url in &self.tracker_urls.clone() {
+            if block_private_ips {
+                let lower = tracker_url.to_ascii_lowercase();
+                if lower.starts_with("http://") || lower.starts_with("https://") {
+                    if let Err(err) = crate::util::validate_public_http_url(tracker_url) {
+                        last_error = Some(err);
+                        continue;
+                    }
+                }
+            }
             self.tracker_url = tracker_url.clone();
             if tracker_url != &original_tracker_url {
                 match AnnouncerFactory::create_announcer(tracker_url) {

@@ -236,12 +236,29 @@ fn derive_scrape_url(announce_url: &str) -> Result<String, BitTorrentError> {
 }
 
 #[cfg(feature = "http-tracker")]
+fn validate_http_tracker_url(url: &str) -> Result<(), BitTorrentError> {
+    if url.contains('\r') || url.contains('\n') || url.contains('\0') {
+        return Err(BitTorrentError::Parse(
+            "HTTP tracker URL contains disallowed control characters (CRLF/NUL)".into(),
+        ));
+    }
+    let lower = url.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return Err(BitTorrentError::Parse(
+            "HTTP tracker URL must use http:// or https:// scheme".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "http-tracker")]
 impl Announcer for HttpAnnouncer {
     /// Executes the HTTP GET request to the tracker and decodes the response.
     fn announce(
         &mut self,
         tracker: &TrackerAnnounceContext,
     ) -> Result<AnnounceResponse, BitTorrentError> {
+        validate_http_tracker_url(&tracker.tracker_url)?;
         Tracker::log_announce(tracker);
         let url = self.build_announce_url(tracker);
         let body = tracker.http_client.get(&url)?;
@@ -252,6 +269,7 @@ impl Announcer for HttpAnnouncer {
         &mut self,
         tracker: &TrackerAnnounceContext,
     ) -> Result<ScrapeResponse, BitTorrentError> {
+        validate_http_tracker_url(&tracker.tracker_url)?;
         let base_url = derive_scrape_url(&tracker.tracker_url)?;
         let info_hash = encode_binary(&tracker.info_hash);
         let url = if base_url.contains('?') {

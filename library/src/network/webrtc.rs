@@ -519,6 +519,12 @@ impl WebTorrentAnnouncer {
 
     /// Parses a JSON-encoded scrape response message from a WebSocket tracker.
     pub fn parse_scrape_response(&self, json_str: &str) -> Result<ScrapeResponse, BitTorrentError> {
+        const MAX_WEBTORRENT_SIGNALING_BYTES: usize = 256 * 1024;
+        if json_str.len() > MAX_WEBTORRENT_SIGNALING_BYTES {
+            return Err(BitTorrentError::Parse(
+                "WebTorrent scrape response exceeds 256 KiB size limit".into(),
+            ));
+        }
         let parsed: WebTorrentScrapeResponse =
             serde_json::from_str(json_str).map_err(|e| BitTorrentError::Parse(e.to_string()))?;
 
@@ -529,14 +535,14 @@ impl WebTorrentAnnouncer {
             )));
         }
 
-        let mut total_complete = 0;
-        let mut total_incomplete = 0;
-        let mut total_downloaded = 0;
+        let mut total_complete: usize = 0;
+        let mut total_incomplete: usize = 0;
+        let mut total_downloaded: usize = 0;
 
         for (_h, stats) in parsed.files {
-            total_complete += stats.complete;
-            total_incomplete += stats.incomplete;
-            total_downloaded += stats.downloaded;
+            total_complete = total_complete.saturating_add(stats.complete);
+            total_incomplete = total_incomplete.saturating_add(stats.incomplete);
+            total_downloaded = total_downloaded.saturating_add(stats.downloaded);
         }
 
         Ok(ScrapeResponse {
@@ -551,6 +557,12 @@ impl WebTorrentAnnouncer {
         &self,
         json_str: &str,
     ) -> Result<AnnounceResponse, BitTorrentError> {
+        const MAX_WEBTORRENT_SIGNALING_BYTES: usize = 256 * 1024;
+        if json_str.len() > MAX_WEBTORRENT_SIGNALING_BYTES {
+            return Err(BitTorrentError::Parse(
+                "WebTorrent announce response exceeds 256 KiB size limit".into(),
+            ));
+        }
         let parsed: WebTorrentAnnounceResponse =
             serde_json::from_str(json_str).map_err(|e| BitTorrentError::Parse(e.to_string()))?;
 
@@ -571,8 +583,9 @@ impl WebTorrentAnnouncer {
         };
 
         if let Some(peer_id) = parsed.peer_id {
+            let short_id: String = peer_id.chars().take(12).collect();
             res.peer_list.push(PeerDetails {
-                ip: format!("webrtc:{}", &peer_id[..peer_id.len().min(12)]),
+                ip: format!("webrtc:{}", short_id),
                 port: 0,
                 peer_id: Some(peer_id),
                 info_hash: parsed.info_hash.map(|h| h.into_bytes()).unwrap_or_default(),
@@ -587,6 +600,12 @@ impl WebTorrentAnnouncer {
         &self,
         json_str: &str,
     ) -> Result<WebTorrentIncomingMessage, BitTorrentError> {
+        const MAX_WEBTORRENT_SIGNALING_BYTES: usize = 256 * 1024;
+        if json_str.len() > MAX_WEBTORRENT_SIGNALING_BYTES {
+            return Err(BitTorrentError::Parse(
+                "WebTorrent signaling message exceeds 256 KiB size limit".into(),
+            ));
+        }
         let parsed: WebTorrentAnnounceResponse =
             serde_json::from_str(json_str).map_err(|e| BitTorrentError::Parse(e.to_string()))?;
 

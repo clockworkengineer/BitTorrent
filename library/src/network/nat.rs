@@ -506,6 +506,17 @@ impl UpnpClient {
     ) -> Result<String, BitTorrentError> {
         use std::net::ToSocketAddrs;
 
+        let has_ctl = |s: &str| s.contains('\r') || s.contains('\n') || s.contains('\0');
+        if has_ctl(&endpoint.host)
+            || has_ctl(&endpoint.control_path)
+            || has_ctl(&endpoint.service_type)
+            || has_ctl(action)
+        {
+            return Err(BitTorrentError::Parse(
+                "UPnP SOAP request fields contain disallowed control characters (CRLF/NUL)".into(),
+            ));
+        }
+
         let soap_payload = format!(
             "<?xml version=\"1.0\"?>\r\n\
              <s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">\r\n\
@@ -555,8 +566,11 @@ impl UpnpClient {
         stream
             .write_all(request_str.as_bytes())
             .map_err(BitTorrentError::Io)?;
+        const MAX_UPNP_SOAP_RESPONSE_BYTES: u64 = 256 * 1024; // 256 KiB cap
         let mut response = Vec::new();
-        let _ = stream.read_to_end(&mut response);
+        let _ = stream
+            .take(MAX_UPNP_SOAP_RESPONSE_BYTES)
+            .read_to_end(&mut response);
 
         let resp_str = String::from_utf8_lossy(&response).to_string();
         if resp_str.contains("200 OK") || resp_str.contains("200") {

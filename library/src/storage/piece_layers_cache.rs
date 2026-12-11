@@ -525,11 +525,31 @@ pub fn decode_layers(data: &[u8]) -> Result<([u8; 32], Vec<Vec<[u8; 32]>>), BitT
         data[44], data[45], data[46], data[47], data[48], data[49], data[50], data[51],
     ]);
 
+    // A 64-bit binary Merkle tree has at most 64 layers; validate before allocating to prevent OOM DoS.
+    const MAX_MERKLE_LAYERS: usize = 64;
+    if num_layers > MAX_MERKLE_LAYERS {
+        return Err(BitTorrentError::Parse(format!(
+            "Layer cache num_layers {} exceeds maximum allowed ({})",
+            num_layers, MAX_MERKLE_LAYERS
+        )));
+    }
+    let min_layer_header_bytes = num_layers
+        .checked_mul(8)
+        .ok_or_else(|| BitTorrentError::Parse("Layer cache num_layers overflow".into()))?;
+    if 52usize
+        .checked_add(min_layer_header_bytes)
+        .is_none_or(|end| end > payload_len)
+    {
+        return Err(BitTorrentError::Parse(
+            "Layer cache truncated before declared layer headers".into(),
+        ));
+    }
+
     let mut layers = Vec::with_capacity(num_layers);
-    let mut offset = 52;
+    let mut offset: usize = 52;
 
     for _ in 0..num_layers {
-        if offset + 8 > payload_len {
+        if offset.checked_add(8).is_none_or(|end| end > payload_len) {
             return Err(BitTorrentError::Parse(
                 "Unexpected EOF reading layer header".into(),
             ));
@@ -549,8 +569,13 @@ pub fn decode_layers(data: &[u8]) -> Result<([u8; 32], Vec<Vec<[u8; 32]>>), BitT
         ]) as usize;
         offset += 4;
 
-        let bytes_needed = hash_count * 32;
-        if offset + bytes_needed > payload_len {
+        let bytes_needed = hash_count
+            .checked_mul(32)
+            .ok_or_else(|| BitTorrentError::Parse("Layer hash_count byte size overflow".into()))?;
+        if offset
+            .checked_add(bytes_needed)
+            .is_none_or(|end| end > payload_len)
+        {
             return Err(BitTorrentError::Parse(
                 "Unexpected EOF reading layer hashes".into(),
             ));

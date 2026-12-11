@@ -85,26 +85,42 @@ impl MagnetLink {
                     display_name = Some(percent_decode(val));
                 }
                 "tr" => {
+                    const MAX_MAGNET_URLS: usize = 64;
                     let tracker = percent_decode(val);
-                    if !trackers.contains(&tracker) {
+                    if is_safe_magnet_tracker_url(&tracker)
+                        && trackers.len() < MAX_MAGNET_URLS
+                        && !trackers.contains(&tracker)
+                    {
                         trackers.push(tracker);
                     }
                 }
                 "ws" => {
+                    const MAX_MAGNET_URLS: usize = 64;
                     let seed = percent_decode(val);
-                    if !web_seeds.contains(&seed) {
+                    if is_safe_magnet_http_url(&seed)
+                        && web_seeds.len() < MAX_MAGNET_URLS
+                        && !web_seeds.contains(&seed)
+                    {
                         web_seeds.push(seed);
                     }
                 }
                 "xs" => {
+                    const MAX_MAGNET_URLS: usize = 64;
                     let xs = percent_decode(val);
-                    if !exact_sources.contains(&xs) {
+                    if is_safe_magnet_http_url(&xs)
+                        && exact_sources.len() < MAX_MAGNET_URLS
+                        && !exact_sources.contains(&xs)
+                    {
                         exact_sources.push(xs);
                     }
                 }
                 "as" => {
+                    const MAX_MAGNET_URLS: usize = 64;
                     let as_url = percent_decode(val);
-                    if !acceptable_sources.contains(&as_url) {
+                    if is_safe_magnet_http_url(&as_url)
+                        && acceptable_sources.len() < MAX_MAGNET_URLS
+                        && !acceptable_sources.contains(&as_url)
+                    {
                         acceptable_sources.push(as_url);
                     }
                 }
@@ -638,4 +654,36 @@ pub fn format_bep53_select_only(indices: &[usize]) -> String {
         i += 1;
     }
     parts.join(",")
+}
+
+/// Validates a Magnet tracker URL (`tr=`) against allowed BitTorrent tracker schemes and control characters.
+fn is_safe_magnet_tracker_url(url: &str) -> bool {
+    if url.is_empty()
+        || url.len() > 2048
+        || url.contains('\r')
+        || url.contains('\n')
+        || url.contains('\0')
+    {
+        return false;
+    }
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("udp://")
+        || lower.starts_with("ws://")
+        || lower.starts_with("wss://")
+}
+
+/// Validates a Magnet HTTP/HTTPS source URL (`ws=`, `xs=`, `as=`) against allowed schemes and control characters.
+fn is_safe_magnet_http_url(url: &str) -> bool {
+    if url.is_empty()
+        || url.len() > 2048
+        || url.contains('\r')
+        || url.contains('\n')
+        || url.contains('\0')
+    {
+        return false;
+    }
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
 }
