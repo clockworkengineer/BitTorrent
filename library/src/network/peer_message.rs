@@ -3,7 +3,7 @@
 //! Defines the `PeerMessage` enum representing standard messages exchanged between
 //! BitTorrent peers, alongside functions to encode and decode wire-format and handshake packets.
 
-use crate::constants::{HASH_LENGTH, PEER_ID_LENGTH, SIZE_OF_U32};
+use crate::constants::SIZE_OF_U32;
 use crate::error::BitTorrentError;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -451,24 +451,27 @@ impl<'a> PeerMessage<'a> {
     }
 
     /// Constructs the raw 68-byte handshake packet buffer for establishing a peer connection.
-    pub fn handshake_encode(info_hash: &[u8], peer_id: &[u8]) -> Result<Vec<u8>, BitTorrentError> {
-        if info_hash.len() != HASH_LENGTH {
-            return Err(BitTorrentError::Parse("Info hash must be 20 bytes".into()));
-        }
-        if peer_id.len() != PEER_ID_LENGTH {
-            return Err(BitTorrentError::Parse("Peer ID must be 20 bytes".into()));
-        }
+    /// Encodes a 68-byte BitTorrent handshake directly into a stack array with zero heap allocation.
+    pub fn handshake_encode_to_array(info_hash: &[u8; 20], peer_id: &[u8; 20]) -> [u8; 68] {
+        let mut buf = [0u8; 68];
+        buf[0] = 19;
+        buf[1..20].copy_from_slice(b"BitTorrent protocol");
+        buf[25] |= 0x10; // Support Extension Protocol (BEP 10)
+        buf[27] |= 0x04; // Support Fast Extension (BEP 6)
+        buf[28..48].copy_from_slice(info_hash);
+        buf[48..68].copy_from_slice(peer_id);
+        buf
+    }
 
-        let mut buffer = Vec::with_capacity(crate::constants::INITIAL_HANDSHAKE_LENGTH);
-        buffer.push(19);
-        buffer.extend_from_slice(b"BitTorrent protocol");
-        let mut reserved = [0u8; 8];
-        reserved[5] |= 0x10; // Support Extension Protocol (BEP 10)
-        reserved[7] |= 0x04; // Support Fast Extension (BEP 6)
-        buffer.extend_from_slice(&reserved);
-        buffer.extend_from_slice(info_hash);
-        buffer.extend_from_slice(peer_id);
-        Ok(buffer)
+    /// Encodes a 68-byte BitTorrent handshake packet into a `Vec<u8>`.
+    pub fn handshake_encode(info_hash: &[u8], peer_id: &[u8]) -> Result<Vec<u8>, BitTorrentError> {
+        let ih: &[u8; 20] = info_hash
+            .try_into()
+            .map_err(|_| BitTorrentError::Parse("Info hash must be 20 bytes".into()))?;
+        let pid: &[u8; 20] = peer_id
+            .try_into()
+            .map_err(|_| BitTorrentError::Parse("Peer ID must be 20 bytes".into()))?;
+        Ok(Self::handshake_encode_to_array(ih, pid).to_vec())
     }
 
     /// Decodes a 68-byte peer handshake packet into fixed-size byte arrays with zero heap allocations.

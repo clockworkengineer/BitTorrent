@@ -38,6 +38,7 @@ mse = ["dep:crypto-bigint"]
 webseed = ["std", "ureq-http"]
 v2 = ["dep:sha2"]
 webrtc = ["dep:serde", "dep:serde_json"]
+embedded = ["utp", "mse", "v2"]
 
 [dependencies]
 sha1 = { version = "0.11.0", default-features = false }

@@ -19,8 +19,10 @@
 
 pub mod congestion;
 pub mod header;
+#[cfg(feature = "std")]
 pub mod socket;
 
 pub use congestion::*;
 pub use header::*;
+#[cfg(feature = "std")]
 pub use socket::*;

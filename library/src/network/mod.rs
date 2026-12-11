@@ -15,7 +15,7 @@ pub mod latency_profiler;
 pub mod lsd;
 #[cfg(feature = "std")]
 pub mod metadata_fetcher;
-#[cfg(all(feature = "std", feature = "mse"))]
+#[cfg(feature = "mse")]
 pub mod mse;
 #[cfg(all(feature = "std", feature = "nat-pmp"))]
 pub mod nat;
@@ -32,7 +32,7 @@ pub mod peer_network;
 pub mod pex;
 #[cfg(feature = "std")]
 pub mod tracker;
-#[cfg(all(feature = "std", feature = "utp"))]
+#[cfg(feature = "utp")]
 pub mod utp;
 #[cfg(all(feature = "std", feature = "webrtc"))]
 pub mod webrtc;

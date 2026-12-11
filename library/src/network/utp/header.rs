@@ -1,6 +1,8 @@
 //! uTP Packet Header Framing & SACK Codec (BEP 29) (SRP).
 
 use crate::error::BitTorrentError;
+use alloc::vec;
+use alloc::vec::Vec;
 
 /// The uTP extension types defined by BEP 29.
 pub const UTP_EXT_SACK: u8 = 1;
@@ -361,12 +363,26 @@ impl UtpHeader {
     ///
     /// If extensions are present, byte 1 is set to the first extension's type ID,
     /// and each extension header is serialized in sequence with `next_ext` linking.
-    pub fn encode(&self) -> Vec<u8> {
+    /// Encodes the fixed 20-byte uTP header into a stack array with zero heap allocation.
+    pub fn encode_to_array(&self) -> [u8; 20] {
         let first_ext = self
             .extensions
             .first()
             .map(|e| e.extension_type())
             .unwrap_or(self.extension);
+        let mut buf = [0u8; 20];
+        buf[0] = ((self.packet_type as u8) << 4) | (self.version & 0x0F);
+        buf[1] = first_ext;
+        buf[2..4].copy_from_slice(&self.connection_id.to_be_bytes());
+        buf[4..8].copy_from_slice(&self.timestamp_us.to_be_bytes());
+        buf[8..12].copy_from_slice(&self.timestamp_difference_us.to_be_bytes());
+        buf[12..16].copy_from_slice(&self.wnd_size.to_be_bytes());
+        buf[16..18].copy_from_slice(&self.seq_nr.to_be_bytes());
+        buf[18..20].copy_from_slice(&self.ack_nr.to_be_bytes());
+        buf
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
         let mut buf = Vec::with_capacity(
             20 + self
                 .extensions
@@ -374,14 +390,7 @@ impl UtpHeader {
                 .map(|e| 2 + e.data().len())
                 .sum::<usize>(),
         );
-        buf.push(((self.packet_type as u8) << 4) | (self.version & 0x0F));
-        buf.push(first_ext);
-        buf.extend_from_slice(&self.connection_id.to_be_bytes());
-        buf.extend_from_slice(&self.timestamp_us.to_be_bytes());
-        buf.extend_from_slice(&self.timestamp_difference_us.to_be_bytes());
-        buf.extend_from_slice(&self.wnd_size.to_be_bytes());
-        buf.extend_from_slice(&self.seq_nr.to_be_bytes());
-        buf.extend_from_slice(&self.ack_nr.to_be_bytes());
+        buf.extend_from_slice(&self.encode_to_array());
 
         for (i, ext) in self.extensions.iter().enumerate() {
             let next_ext = if i + 1 < self.extensions.len() {

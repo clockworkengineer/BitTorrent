@@ -117,7 +117,6 @@ pub use core::metadata_manager::MetadataManager;
 pub use core::metainfo;
 #[cfg(feature = "std")]
 pub use core::piece_manager::PieceManager;
-#[cfg(feature = "std")]
 pub use core::selector;
 #[cfg(feature = "std")]
 pub use core::storage_manager::StorageManager;
@@ -129,9 +128,7 @@ pub use core::telemetry_manager::TelemetryManager;
 pub use core::torrent_context::{
     PieceWriteAccess, SessionStatusQuery, SwarmReadAccess, TorrentStatus,
 };
-#[cfg(feature = "std")]
 pub use core::views;
-#[cfg(feature = "std")]
 pub use core::views::{
     MockPieceAvailabilityView, MockSwarmView, PeerSnapshot, PieceAvailabilityView,
     RemotePeerPieceView, SwarmView, TransferStatsView,
@@ -152,7 +149,7 @@ pub use network::dht;
 pub use network::host;
 #[cfg(all(feature = "std", feature = "lsd"))]
 pub use network::lsd;
-#[cfg(all(feature = "std", feature = "mse"))]
+#[cfg(feature = "mse")]
 pub use network::mse;
 #[cfg(all(feature = "std", feature = "nat-pmp"))]
 pub use network::nat;
@@ -167,7 +164,7 @@ pub use network::peer_message;
 pub use network::peer_network;
 #[cfg(feature = "std")]
 pub use network::tracker;
-#[cfg(all(feature = "std", feature = "utp"))]
+#[cfg(feature = "utp")]
 pub use network::utp;
 #[cfg(all(feature = "std", feature = "webrtc"))]
 pub use network::webrtc;

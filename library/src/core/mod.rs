@@ -13,7 +13,6 @@ pub mod piece_accounting;
 pub mod piece_manager;
 #[cfg(feature = "std")]
 pub mod piece_store;
-#[cfg(feature = "std")]
 pub mod selector;
 #[cfg(feature = "std")]
 pub mod storage_manager;
@@ -33,5 +32,4 @@ pub mod torrent_context;
 pub mod torrent_upgrader;
 #[cfg(feature = "std")]
 pub mod transfer_metrics;
-#[cfg(feature = "std")]
 pub mod views;

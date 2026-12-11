@@ -230,9 +230,9 @@ impl LedbatCongestionController {
         }
 
         let new_cwnd = if is_burst_loss {
-            ((self.cwnd_float * 0.65).round() as u32).max(self.min_cwnd)
+            ((self.cwnd_float * 0.65 + 0.5) as u32).max(self.min_cwnd)
         } else {
-            ((self.cwnd_float * 0.50).round() as u32).max(self.min_cwnd)
+            ((self.cwnd_float * 0.50 + 0.5) as u32).max(self.min_cwnd)
         };
 
         self.cwnd = new_cwnd;
@@ -284,8 +284,8 @@ impl LedbatCongestionController {
     }
 
     /// Returns the current Retransmission Timeout as a standard Duration.
-    pub fn current_rto_duration(&self) -> std::time::Duration {
-        std::time::Duration::from_micros(self.rto_us as u64)
+    pub fn current_rto_duration(&self) -> core::time::Duration {
+        core::time::Duration::from_micros(self.rto_us as u64)
     }
 
     /// Returns the smoothed RTT in microseconds, if estimated.
@@ -319,7 +319,7 @@ impl LedbatCongestionController {
             let delta = (off_target * (bytes_acked as f64) * (self.mss as f64)) / self.cwnd_float;
             self.cwnd_float =
                 (self.cwnd_float + delta).clamp(self.min_cwnd as f64, self.max_cwnd as f64);
-            self.cwnd = self.cwnd_float.round() as u32;
+            self.cwnd = (self.cwnd_float + 0.5) as u32;
         }
 
         self.cwnd
@@ -330,7 +330,7 @@ impl LedbatCongestionController {
     /// Halves `cwnd`, bounded from below by `MIN_CWND`.
     pub fn on_loss(&mut self) -> u32 {
         self.cwnd_float = (self.cwnd_float / 2.0).max(self.min_cwnd as f64);
-        self.cwnd = self.cwnd_float.round() as u32;
+        self.cwnd = (self.cwnd_float + 0.5) as u32;
         self.cwnd
     }
 

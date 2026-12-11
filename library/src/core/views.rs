@@ -88,6 +88,7 @@ pub trait PieceAvailabilityView {
 }
 
 #[cfg(feature = "std")]
+#[cfg(feature = "std")]
 impl<'a, T: RemotePeerPieceView + ?Sized> RemotePeerPieceView for std::sync::MutexGuard<'a, T> {
     fn is_piece_on_remote_peer(&self, piece: u32) -> bool {
         (**self).is_piece_on_remote_peer(piece)
@@ -100,6 +101,7 @@ impl<T: RemotePeerPieceView + ?Sized> RemotePeerPieceView for &T {
     }
 }
 
+#[cfg(feature = "std")]
 #[cfg(feature = "std")]
 impl<'a, T: PieceAvailabilityView + ?Sized> PieceAvailabilityView for std::sync::MutexGuard<'a, T> {
     fn number_of_pieces(&self) -> usize {

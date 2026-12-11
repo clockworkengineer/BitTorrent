@@ -105,7 +105,9 @@ impl Drop for Rc4 {
 use crate::error::BitTorrentError;
 use crypto_bigint::modular::{FixedMontyForm, FixedMontyParams};
 use crypto_bigint::{Odd, U768};
+#[cfg(feature = "std")]
 use rand::rngs::StdRng;
+#[cfg(feature = "std")]
 use rand::{RngCore, SeedableRng};
 
 const PRIME: U768 = U768::from_be_hex(
@@ -134,17 +136,11 @@ pub struct DiffieHellman {
 }
 
 impl DiffieHellman {
-    /// Generates a new random private/public key pair.
-    ///
-    /// Uses `StdRng` to generate a cryptographically random private key,
-    /// then computes `public_key = G^private_key mod P`.
+    /// Constructs a `DiffieHellman` key pair deterministically from caller-supplied 96-byte
+    /// random private key material (`#![no_std]`-compatible for hardware TRNG peripherals).
     #[must_use]
-    pub fn new() -> Self {
-        let mut rng = StdRng::from_entropy();
-        let mut private_bytes = [0u8; 96];
-        rng.fill_bytes(&mut private_bytes);
+    pub fn from_private_bytes(private_bytes: [u8; 96]) -> Self {
         let private_key = U768::from_be_slice(&private_bytes);
-
         let params = FixedMontyParams::new(Odd::new(PRIME).expect("MSE prime is odd"));
         let g = FixedMontyForm::new(&U768::from(2u8), &params);
         let public_key_big = g.pow(&private_key).retrieve();
@@ -154,6 +150,27 @@ impl DiffieHellman {
             private_key,
             public_key,
         }
+    }
+
+    /// Generates a new random private/public key pair using a hardware-agnostic [`EntropySource`].
+    #[must_use]
+    pub fn new_with_entropy(rng: &dyn crate::io_traits::EntropySource) -> Self {
+        let mut private_bytes = [0u8; 96];
+        rng.fill_bytes(&mut private_bytes);
+        Self::from_private_bytes(private_bytes)
+    }
+
+    /// Generates a new random private/public key pair.
+    ///
+    /// Uses `StdRng` to generate a cryptographically random private key,
+    /// then computes `public_key = G^private_key mod P`.
+    #[cfg(feature = "std")]
+    #[must_use]
+    pub fn new() -> Self {
+        let mut rng = StdRng::from_entropy();
+        let mut private_bytes = [0u8; 96];
+        rng.fill_bytes(&mut private_bytes);
+        Self::from_private_bytes(private_bytes)
     }
 
     /// Validates that a remote 96-byte Diffie-Hellman public key is in the safe range `2 <= key <= PRIME - 2`

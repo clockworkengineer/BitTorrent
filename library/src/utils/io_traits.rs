@@ -38,6 +38,96 @@ pub trait BlockStorage: BlockReader + BlockWriter {}
 
 impl<T: BlockReader + BlockWriter + ?Sized> BlockStorage for T {}
 
+/// Hardware-agnostic monotonic microsecond clock for `#![no_std]` / embedded systems
+/// (e.g. ARM DWT cycle counter, RTOS tick timer, or Embassy `Instant`).
+pub trait MonotonicClock: Send + Sync {
+    /// Returns monotonic elapsed time in microseconds.
+    fn now_us(&self) -> u64;
+}
+
+/// Deterministic atomic mock clock for `#![no_std]` and clockless unit testing.
+#[derive(Debug, Default)]
+pub struct MockMonotonicClock {
+    now: core::sync::atomic::AtomicU64,
+}
+
+impl MockMonotonicClock {
+    /// Creates a new `MockMonotonicClock` initialized to `initial_us`.
+    pub const fn new(initial_us: u64) -> Self {
+        Self {
+            now: core::sync::atomic::AtomicU64::new(initial_us),
+        }
+    }
+
+    /// Advances the clock by `delta_us` microseconds.
+    pub fn advance_us(&self, delta_us: u64) {
+        self.now
+            .fetch_add(delta_us, core::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Sets the clock directly to `value_us` microseconds.
+    pub fn set_us(&self, value_us: u64) {
+        self.now
+            .store(value_us, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl MonotonicClock for MockMonotonicClock {
+    fn now_us(&self) -> u64 {
+        self.now.load(core::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// Standard library monotonic clock backed by `std::time::Instant`.
+#[cfg(feature = "std")]
+#[derive(Debug)]
+pub struct StdMonotonicClock {
+    origin: std::time::Instant,
+}
+
+#[cfg(feature = "std")]
+impl Default for StdMonotonicClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(feature = "std")]
+impl StdMonotonicClock {
+    /// Creates a new `StdMonotonicClock` anchored at the current instant.
+    pub fn new() -> Self {
+        Self {
+            origin: std::time::Instant::now(),
+        }
+    }
+}
+
+#[cfg(feature = "std")]
+impl MonotonicClock for StdMonotonicClock {
+    fn now_us(&self) -> u64 {
+        self.origin.elapsed().as_micros() as u64
+    }
+}
+
+/// Hardware-agnostic cryptographic entropy source for `#![no_std]` / embedded TRNG peripherals.
+pub trait EntropySource: Send + Sync {
+    /// Fills `dest` with cryptographically secure random bytes.
+    fn fill_bytes(&self, dest: &mut [u8]);
+}
+
+/// Standard library cryptographic entropy source backed by `rand::rngs::OsRng`.
+#[cfg(feature = "std")]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StdEntropySource;
+
+#[cfg(feature = "std")]
+impl EntropySource for StdEntropySource {
+    fn fill_bytes(&self, dest: &mut [u8]) {
+        use rand::RngCore;
+        rand::rngs::OsRng.fill_bytes(dest);
+    }
+}
+
 /// A lightweight spinlock implementation for no_std environments.
 #[derive(Debug)]
 pub struct SpinLock<T> {
@@ -51,10 +141,29 @@ unsafe impl<T: Send> Send for SpinLock<T> {}
 unsafe impl<T: Send> Sync for SpinLock<T> {}
 
 impl<T> SpinLock<T> {
-    pub fn new(data: T) -> Self {
+    /// Creates a new `SpinLock` in a `const` context (suitable for `static` embedded globals).
+    pub const fn new(data: T) -> Self {
         Self {
             lock: core::sync::atomic::AtomicBool::new(false),
             data: core::cell::UnsafeCell::new(data),
+        }
+    }
+
+    /// Attempts to acquire the spinlock without blocking (ISR- and cooperative-executor-safe).
+    pub fn try_lock(&self) -> Option<SpinLockGuard<'_, T>> {
+        if self
+            .lock
+            .compare_exchange(
+                false,
+                true,
+                core::sync::atomic::Ordering::Acquire,
+                core::sync::atomic::Ordering::Relaxed,
+            )
+            .is_ok()
+        {
+            Some(SpinLockGuard { parent: self })
+        } else {
+            None
         }
     }
 
@@ -421,7 +530,7 @@ impl BlockWriter for NullBlockStorage {
 pub enum Socket {
     #[cfg(feature = "std")]
     Tcp(crate::network::peer_network::TcpSocket),
-    #[cfg(feature = "utp")]
+    #[cfg(all(feature = "std", feature = "utp"))]
     Utp(crate::network::utp::UtpSocketAdapter),
     #[cfg(all(feature = "std", feature = "mse"))]
     Encrypted(crate::network::peer_network::EncryptedSocket),
@@ -435,7 +544,7 @@ impl AsyncSocket for Socket {
         match self {
             #[cfg(feature = "std")]
             Socket::Tcp(s) => s.read(buf).await,
-            #[cfg(feature = "utp")]
+            #[cfg(all(feature = "std", feature = "utp"))]
             Socket::Utp(s) => s.read(buf).await,
             #[cfg(all(feature = "std", feature = "mse"))]
             Socket::Encrypted(s) => s.read(buf).await,
@@ -449,7 +558,7 @@ impl AsyncSocket for Socket {
         match self {
             #[cfg(feature = "std")]
             Socket::Tcp(s) => s.write(buf).await,
-            #[cfg(feature = "utp")]
+            #[cfg(all(feature = "std", feature = "utp"))]
             Socket::Utp(s) => s.write(buf).await,
             #[cfg(all(feature = "std", feature = "mse"))]
             Socket::Encrypted(s) => s.write(buf).await,
@@ -463,7 +572,7 @@ impl AsyncSocket for Socket {
         match self {
             #[cfg(feature = "std")]
             Socket::Tcp(s) => s.close(),
-            #[cfg(feature = "utp")]
+            #[cfg(all(feature = "std", feature = "utp"))]
             Socket::Utp(s) => s.close(),
             #[cfg(all(feature = "std", feature = "mse"))]
             Socket::Encrypted(s) => s.close(),

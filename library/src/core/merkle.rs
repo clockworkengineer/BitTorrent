@@ -15,6 +15,7 @@
 //! - **Piece Layers**: The hashes at the level corresponding to the torrent's piece length.
 
 use crate::error::BitTorrentError;
+use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;

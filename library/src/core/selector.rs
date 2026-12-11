@@ -6,7 +6,7 @@
 use crate::core::views::{PieceAvailabilityView, RemotePeerPieceView};
 
 /// Pluggable piece selection strategy (ISP & DIP).
-pub trait PieceSelector: std::fmt::Debug + Send + Sync {
+pub trait PieceSelector: core::fmt::Debug + Send + Sync {
     /// Selects the next piece index to request from the remote peer using segregated views.
     fn select_piece(
         &self,

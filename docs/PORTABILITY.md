@@ -88,3 +88,32 @@ fn test_in_memory_session() {
     // (Run assertions on out_rx to verify client serialized output)
 }
 ```
+
+---
+
+## Embedded Systems (`embedded` `#![no_std]` Profile)
+
+For bare-metal MCUs (Cortex-M, ESP32, RISC-V) and RTOS/Embassy firmware, enable the `embedded` feature without `std`:
+
+```toml
+[dependencies]
+bittorrent-rs = { version = "0.4", default-features = false, features = ["embedded"] }
+```
+
+The `embedded` profile enables `utp` (BEP 29 header framing, SACK bitmasks, and RFC 6817 LEDBAT congestion control), `mse` (768-bit Diffie-Hellman + `RC4-drop1024`), and `v2` (BEP 52 SHA-256 `MerkleTree` and `MerkleProof` verification), alongside `PeerMessage`, `Bencode`, `MagnetLink`, `MetaInfoFile`, and `PieceSelector` (`RarestFirstSelector`, `SequentialSelector`, `StreamingPieceSelector`).
+
+### Hardware Abstraction Traits & Zero-Allocation Codecs
+
+| Primitive | Purpose |
+| :--- | :--- |
+| `MonotonicClock` (`MockMonotonicClock`, `StdMonotonicClock`) | Supplies microsecond timestamps (`now_us() -> u64`) for LEDBAT delay tracking and timeouts without `std::time::Instant`. |
+| `EntropySource` (`StdEntropySource`) | Supplies hardware TRNG bytes (`fill_bytes(&mut [u8])`) to `DiffieHellman::new_with_entropy` (or deterministic `DiffieHellman::from_private_bytes`). |
+| `SpinLock::new` (`const fn`) & `SpinLock::try_lock` | Enables static `.bss` lock placement and non-blocking ISR/cooperative locking. |
+| `UtpHeader::encode_to_array(&self) -> [u8; 20]` | Zero-allocation 20-byte BEP 29 header encoding on the stack. |
+| `PeerMessage::encode_to_stack` & `handshake_encode_to_array` | Zero-allocation stack encoding for all 16 fixed-size peer control frames and the 68-byte BitTorrent handshake. |
+
+Verify both `#![no_std]` profiles locally:
+```bash
+cargo check -p bittorrent-rs --no-default-features
+cargo check -p bittorrent-rs --no-default-features --features embedded
+```
