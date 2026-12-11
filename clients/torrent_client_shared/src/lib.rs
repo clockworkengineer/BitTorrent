@@ -519,4 +519,122 @@ mod tests {
             _ => panic!("Expected IpcReply::PieceStates"),
         }
     }
+
+    #[test]
+    fn test_fmt_bytes_and_default_priority() {
+        assert_eq!(fmt_bytes(0), "0 B");
+        assert_eq!(fmt_bytes(512), "512 B");
+        assert_eq!(fmt_bytes(2048), "2.0 KB");
+        assert_eq!(fmt_bytes(5 * 1_048_576), "5.0 MB");
+        assert_eq!(fmt_bytes(2 * 1_073_741_824), "2.00 GB");
+
+        let json = r#"{"index":0,"name":"a.mp4","length":100,"is_media":true}"#;
+        let fi: FileInfo = serde_json::from_str(json).unwrap();
+        assert_eq!(fi.priority, "normal");
+    }
+
+    #[test]
+    fn test_concurrency_guard_acquire_reject_and_drop() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let counter = Arc::new(AtomicUsize::new(0));
+        let g1 = ConcurrencyGuard::try_acquire(&counter, 2).expect("slot 1");
+        let g2 = ConcurrencyGuard::try_acquire(&counter, 2).expect("slot 2");
+        assert!(ConcurrencyGuard::try_acquire(&counter, 2).is_none());
+        assert_eq!(counter.load(Ordering::SeqCst), 2);
+        drop(g1);
+        assert_eq!(counter.load(Ordering::SeqCst), 1);
+        let g3 = ConcurrencyGuard::try_acquire(&counter, 2).expect("slot reacquired");
+        drop(g2);
+        drop(g3);
+        assert_eq!(counter.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn test_extract_infos_and_session_state_update_fields() {
+        use bittorrent_rs::{FileDetails, FilePriority, MockSocket, Peer, Socket, TorrentStatus};
+        use std::sync::{Arc, Mutex};
+
+        let dir = std::env::temp_dir().join(format!("tcs_cov_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let magnet =
+            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Sample%20Video";
+        let session = TorrentSession::from_magnet(magnet, &dir).build().unwrap();
+        let ctx_arc = session.context();
+
+        {
+            let mut ctx = ctx_arc.lock().unwrap();
+            ctx.number_of_pieces = 4;
+            ctx.piece_length = 16384;
+            ctx.bitfield = vec![0b1100_0000];
+            ctx.files_to_download = vec![FileDetails {
+                name: dir.join("clip.mp4").to_string_lossy().to_string(),
+                length: 65536,
+                offset: 0,
+                md5sum: None,
+                priority: FilePriority::High,
+                torrent_path: "clip.mp4".to_string(),
+                pieces_root: None,
+            }];
+
+            let (sock, _tx, _rx) = MockSocket::new();
+            let mut p = Peer::new_with_socket(
+                "198.51.100.10".to_string(),
+                6881,
+                Arc::new(Socket::Mock(sock)),
+            );
+            p.remote_peer_id = Some(b"-qB4600-123456789012".to_vec());
+            p.remote_piece_bitfield = vec![0b1111_0000];
+            p.am_interested = true;
+            p.am_choking = false;
+            p.peer_interested = true;
+            p.supports_extensions = true;
+            p.supports_fast_extension = true;
+            ctx.peer_swarm
+                .write()
+                .unwrap()
+                .insert("198.51.100.10".to_string(), Arc::new(Mutex::new(p)));
+
+            let files = extract_file_infos(&ctx);
+            assert_eq!(files.len(), 1);
+            assert!(files[0].is_media);
+            assert_eq!(files[0].priority, "high");
+
+            let peers = extract_peer_infos(&ctx);
+            assert_eq!(peers.len(), 1);
+            assert_eq!(peers[0].ip, "198.51.100.10");
+            assert!(peers[0].flags.contains('I'));
+            assert!(peers[0].flags.contains('c'));
+            assert!(peers[0].flags.contains('H'));
+            assert!(peers[0].flags.contains('E'));
+            assert!(peers[0].flags.contains('F'));
+
+            let pa = extract_piece_availability(&ctx);
+            assert_eq!(pa.total_pieces, 4);
+            assert_eq!(pa.have_pieces, 2);
+        }
+
+        let mut st = SessionState::new(session, magnet.to_string());
+        assert_eq!(st.last_file_name, "Sample Video");
+
+        // Exercise all status branches and name fallbacks
+        for status in [
+            TorrentStatus::Initialised,
+            TorrentStatus::Downloading,
+            TorrentStatus::Seeding,
+            TorrentStatus::Paused,
+            TorrentStatus::Ended,
+        ] {
+            let mut ctx = ctx_arc.lock().unwrap();
+            ctx.status = status;
+            ctx.file_name = "0123456789abcdef0123456789abcdef01234567.torrent".to_string();
+            st.update_fields(&ctx);
+        }
+        assert_eq!(st.last_status, "Ended");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

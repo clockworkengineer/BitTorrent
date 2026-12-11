@@ -63,3 +63,52 @@ impl DirectoryWatcher {
         &self.rx
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_directory_watcher_detects_create_and_delete() {
+        let dir = std::env::temp_dir().join(format!("sync_hub_watch_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let watcher = DirectoryWatcher::watch(&dir).unwrap();
+        let file = dir.join("hello.txt");
+        std::fs::write(&file, b"hello").unwrap();
+
+        let mut saw_update = false;
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            if let Ok(ev) = watcher.receiver().recv_timeout(Duration::from_millis(200)) {
+                if matches!(ev, FsEvent::Updated(_)) {
+                    saw_update = true;
+                    break;
+                }
+            }
+        }
+        assert!(
+            saw_update,
+            "DirectoryWatcher should emit FsEvent::Updated on file creation"
+        );
+
+        std::fs::remove_file(&file).unwrap();
+        let mut saw_delete = false;
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            if let Ok(ev) = watcher.receiver().recv_timeout(Duration::from_millis(200)) {
+                if matches!(ev, FsEvent::Deleted(_)) {
+                    saw_delete = true;
+                    break;
+                }
+            }
+        }
+        assert!(
+            saw_delete,
+            "DirectoryWatcher should emit FsEvent::Deleted on file removal"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

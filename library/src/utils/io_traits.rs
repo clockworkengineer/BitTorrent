@@ -527,6 +527,7 @@ impl BlockWriter for NullBlockStorage {
 }
 
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum Socket {
     #[cfg(feature = "std")]
     Tcp(crate::network::peer_network::TcpSocket),

@@ -500,4 +500,198 @@ mod tests {
         };
         let _router = build_router(state);
     }
+
+    struct DynamicMockDaemon {
+        mode: std::sync::atomic::AtomicU8,
+    }
+    impl DaemonClient for DynamicMockDaemon {
+        fn send(&self, msg: &IpcMessage) -> Result<IpcReply, String> {
+            match self.mode.load(std::sync::atomic::Ordering::Relaxed) {
+                1 => {
+                    return Ok(IpcReply::Error {
+                        reason: "bad req".into(),
+                    });
+                }
+                2 => return Err("ipc down".into()),
+                3 => return Ok(IpcReply::StatusList { torrents: vec![] }),
+                _ => {}
+            }
+            match msg {
+                IpcMessage::Files { .. } => Ok(IpcReply::FileList { files: vec![] }),
+                IpcMessage::Peers { .. } => Ok(IpcReply::PeerList { peers: vec![] }),
+                IpcMessage::Pieces { .. } => Ok(IpcReply::PieceStates {
+                    info: torrent_client_shared::PieceAvailabilityInfo {
+                        total_pieces: 1,
+                        have_pieces: 1,
+                        piece_length: 16384,
+                        local_have: vec![true],
+                        swarm_rarity: vec![1],
+                    },
+                }),
+                _ => Ok(IpcReply::Success {
+                    message: "ok".into(),
+                }),
+            }
+        }
+    }
+
+    async fn send_raw_http(addr: std::net::SocketAddr, req: &str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stream.write_all(req.as_bytes()).await.unwrap();
+        stream.flush().await.unwrap();
+        let mut resp = Vec::new();
+        let _ = stream.read_to_end(&mut resp).await;
+        String::from_utf8_lossy(&resp).to_string()
+    }
+
+    #[tokio::test]
+    async fn test_webui_all_routes_and_security_middleware() {
+        let daemon = Arc::new(DynamicMockDaemon {
+            mode: std::sync::atomic::AtomicU8::new(0),
+        });
+        let state = AppState {
+            notify: Arc::new(tokio::sync::Notify::new()),
+            stream_port: 8081,
+            auth_token: Some(Arc::new("tok123".to_string())),
+            daemon: daemon.clone(),
+        };
+        let app = build_router(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let hash = "0123456789abcdef0123456789abcdef01234567";
+
+        // 1. Security middleware: bad Host -> 403
+        let r = send_raw_http(
+            addr,
+            "GET /api/health HTTP/1.1\r\nHost: evil.com\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(r.starts_with("HTTP/1.1 403"));
+
+        // 2. Security middleware: bad Origin -> 403
+        let r = send_raw_http(addr, &format!("GET /api/health HTTP/1.1\r\nHost: {}\r\nOrigin: http://evil.com\r\nConnection: close\r\n\r\n", addr)).await;
+        assert!(r.starts_with("HTTP/1.1 403"));
+
+        // 3. Health check is unauthenticated -> 200 + security headers
+        let r = send_raw_http(
+            addr,
+            &format!(
+                "GET /api/health HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+                addr
+            ),
+        )
+        .await;
+        assert!(r.starts_with("HTTP/1.1 200"));
+        assert!(r.to_ascii_lowercase().contains("x-frame-options: deny"));
+        assert!(
+            r.to_ascii_lowercase()
+                .contains("x-content-type-options: nosniff")
+        );
+
+        // 4. Missing auth token on /api/* -> 401
+        let r = send_raw_http(
+            addr,
+            &format!(
+                "GET /api/torrents/{}/files HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+                hash, addr
+            ),
+        )
+        .await;
+        assert!(r.starts_with("HTTP/1.1 401"));
+
+        // 5. Static assets -> 200
+        for path in ["/", "/style.css", "/app.js", "/icon.png", "/favicon.png"] {
+            let r = send_raw_http(
+                addr,
+                &format!(
+                    "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+                    path, addr
+                ),
+            )
+            .await;
+            assert!(
+                r.starts_with("HTTP/1.1 200"),
+                "static {} failed: {}",
+                path,
+                r
+            );
+        }
+
+        // 6. Authenticated GET routes (via Bearer & ?token=)
+        for path in [
+            format!("/api/torrents/{}/files", hash),
+            format!("/api/torrents/{}/peers", hash),
+            format!("/api/torrents/{}/pieces", hash),
+        ] {
+            let r = send_raw_http(addr, &format!("GET {} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer tok123\r\nConnection: close\r\n\r\n", path, addr)).await;
+            assert!(r.starts_with("HTTP/1.1 200"), "GET {} failed", path);
+        }
+
+        // 7. Stream redirects (valid + invalid hash)
+        let r = send_raw_http(
+            addr,
+            &format!(
+                "GET /api/stream/{}?token=tok123 HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+                hash, addr
+            ),
+        )
+        .await;
+        assert!(r.starts_with("HTTP/1.1 307"));
+        let r = send_raw_http(addr, &format!("GET /api/stream/{}/0?token=tok123 HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", hash, addr)).await;
+        assert!(r.starts_with("HTTP/1.1 307"));
+        let r = send_raw_http(addr, &format!("GET /api/stream/badhash?token=tok123 HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", addr)).await;
+        assert!(r.starts_with("HTTP/1.1 400"));
+        let r = send_raw_http(addr, &format!("GET /api/stream/badhash/0?token=tok123 HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", addr)).await;
+        assert!(r.starts_with("HTTP/1.1 400"));
+
+        // 8. Authenticated POST & DELETE routes
+        let add_body = r#"{"torrent_path":"a.torrent","download_dir":null}"#;
+        let r = send_raw_http(addr, &format!("POST /api/torrents/add HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer tok123\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", addr, add_body.len(), add_body)).await;
+        assert!(r.starts_with("HTTP/1.1 200"));
+
+        for path in [
+            format!("/api/torrents/{}/pause", hash),
+            format!("/api/torrents/{}/resume", hash),
+        ] {
+            let r = send_raw_http(addr, &format!("POST {} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer tok123\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", path, addr)).await;
+            assert!(r.starts_with("HTTP/1.1 200"));
+        }
+
+        let prio_body = r#"{"priority":"high"}"#;
+        let r = send_raw_http(addr, &format!("POST /api/torrents/{}/files/0/priority HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer tok123\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", hash, addr, prio_body.len(), prio_body)).await;
+        assert!(r.starts_with("HTTP/1.1 200"));
+
+        let ss_body = r#"{"enabled":true}"#;
+        let r = send_raw_http(addr, &format!("POST /api/torrents/{}/super-seeding HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer tok123\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", hash, addr, ss_body.len(), ss_body)).await;
+        assert!(r.starts_with("HTTP/1.1 200"));
+
+        let r = send_raw_http(addr, &format!("DELETE /api/torrents/{}?purge=true HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer tok123\r\nConnection: close\r\n\r\n", hash, addr)).await;
+        assert!(r.starts_with("HTTP/1.1 200"));
+
+        // 9. Error / unexpected daemon reply branches (400, 500, unexpected)
+        for (mode, expected) in [
+            (1u8, "HTTP/1.1 400"),
+            (2u8, "HTTP/1.1 500"),
+            (3u8, "HTTP/1.1 500"),
+        ] {
+            daemon
+                .mode
+                .store(mode, std::sync::atomic::Ordering::Relaxed);
+            let r = send_raw_http(addr, &format!("POST /api/torrents/{}/pause HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer tok123\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", hash, addr)).await;
+            assert!(
+                r.starts_with(expected),
+                "mode {} expected {}, got {}",
+                mode,
+                expected,
+                r
+            );
+        }
+
+        server.abort();
+    }
 }
