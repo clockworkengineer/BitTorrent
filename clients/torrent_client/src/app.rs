@@ -136,6 +136,34 @@ impl TorrentClientApp {
             .count()
     }
 
+    /// Applies optional CLI launch arguments (e.g. from OS `.torrent` file association
+    /// or browser `magnet:` URL protocol handler) and opens the Add Torrent dialog.
+    pub fn apply_initial_launch_args(
+        &mut self,
+        initial_torrent_path: Option<String>,
+        initial_download_dir: Option<String>,
+    ) {
+        if let Some(download_dir) = initial_download_dir {
+            let trimmed_dir = download_dir.trim();
+            if !trimmed_dir.is_empty() {
+                self.download_dir = trimmed_dir.to_string();
+            }
+        }
+        if let Some(torrent_path) = initial_torrent_path {
+            let trimmed = torrent_path.trim().trim_matches('"');
+            if !trimmed.is_empty() {
+                let normalized =
+                    if trimmed.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("magnet:?") {
+                        format!("magnet:?{}", &trimmed[8..])
+                    } else {
+                        trimmed.to_string()
+                    };
+                self.torrent_path = normalized.clone();
+                self.open_add_torrent_modal(&normalized);
+            }
+        }
+    }
+
     /// Opens the interactive Add Torrent modal dialog for a given file path or magnet link.
     pub fn open_add_torrent_modal(&mut self, source_path: &str) {
         let download_dir = if !self.download_dir.is_empty() {
@@ -701,5 +729,28 @@ impl eframe::App for TorrentClientApp {
                 LibraryViewMode::Cards => self.draw_cards_view(ui, &visible_indices),
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_launch_with_magnet_uri_only_opens_add_torrent_modal() {
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let mut app = TorrentClientApp::new(rx, tx);
+        assert!(app.add_torrent_modal.is_none());
+
+        let magnet = "MAGNET:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Ubuntu%20ISO";
+        app.apply_initial_launch_args(Some(magnet.to_string()), None);
+
+        let modal = app
+            .add_torrent_modal
+            .as_ref()
+            .expect("Launching with a magnet URI must open the Add Torrent modal");
+        assert!(modal.is_magnet);
+        assert_eq!(modal.name, "Ubuntu ISO");
+        assert!(modal.source_path.starts_with("magnet:?"));
     }
 }

@@ -63,12 +63,7 @@ fn main() {
         Box::new(move |cc| {
             theme::AppTheme::default().apply(&cc.egui_ctx);
             let mut app = TorrentClientApp::new(log_rx, log_tx);
-            if let (Some(torrent_path), Some(download_dir)) =
-                (initial_torrent_path, initial_download_dir)
-            {
-                app.torrent_path = torrent_path;
-                app.download_dir = download_dir;
-            }
+            app.apply_initial_launch_args(initial_torrent_path, initial_download_dir);
             Ok(Box::new(app))
         }),
     );
