@@ -614,14 +614,16 @@ impl Peer {
         }
     }
 
-    /// Processes an incoming protocol message from the peer, updating connection states, logging events, and writing pieces to disk.
-    pub fn handle_peer_message(
+    /// Processes an incoming protocol message from the peer, updating connection states,
+    /// logging events, and appending outgoing [`PeerAction`]s into `actions` so hot loops
+    /// can reuse a single cleared buffer without per-message heap allocations.
+    pub fn handle_peer_message_into(
         &mut self,
         message: PeerMessage<'_>,
         tc: &mut TorrentContext,
-    ) -> Result<Vec<PeerAction>, BitTorrentError> {
+        actions: &mut Vec<PeerAction>,
+    ) -> Result<(), BitTorrentError> {
         self.last_message_received = std::time::Instant::now();
-        let mut actions = Vec::new();
         match message {
             PeerMessage::KeepAlive => {}
             PeerMessage::Choke => {
@@ -652,7 +654,7 @@ impl Peer {
                     if let Some(piece) =
                         tc.offer_super_seed_piece(&self.ip, &self.remote_piece_bitfield)
                     {
-                        self.push_super_seed_actions(piece, &mut actions);
+                        self.push_super_seed_actions(piece, actions);
                     }
                 }
             }
@@ -681,7 +683,7 @@ impl Peer {
                     } else {
                         if let Some((target_ip, next_piece)) = tc.on_peer_have(&self.ip, index) {
                             if target_ip == self.ip {
-                                self.push_super_seed_actions(next_piece, &mut actions);
+                                self.push_super_seed_actions(next_piece, actions);
                             } else {
                                 actions.push(PeerAction::SendHaveToPeer {
                                     target_ip: target_ip.clone(),
@@ -700,7 +702,7 @@ impl Peer {
                         if let Some(piece) =
                             tc.offer_super_seed_piece(&self.ip, &self.remote_piece_bitfield)
                         {
-                            self.push_super_seed_actions(piece, &mut actions);
+                            self.push_super_seed_actions(piece, actions);
                         }
                     }
                 }
@@ -739,7 +741,7 @@ impl Peer {
                     } else if let Some(piece) =
                         tc.offer_super_seed_piece(&self.ip, &self.remote_piece_bitfield)
                     {
-                        self.push_super_seed_actions(piece, &mut actions);
+                        self.push_super_seed_actions(piece, actions);
                     }
                 }
             }
@@ -912,10 +914,12 @@ impl Peer {
                             }
                         }
                     }
+                } else if let Some(custom_reg) = tc.config.extension_registry.clone() {
+                    let _ = custom_reg.dispatch(ext_id, self, payload, tc, actions)?;
                 } else {
                     let registry =
                         crate::network::extension_handler::global_extension_registry().read_safe();
-                    let _ = registry.dispatch(ext_id, self, payload, tc, &mut actions)?;
+                    let _ = registry.dispatch(ext_id, self, payload, tc, actions)?;
                 }
             }
             PeerMessage::Suggest(index) => {
@@ -1058,6 +1062,17 @@ impl Peer {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Processes an incoming protocol message from the peer and returns newly queued [`PeerAction`]s.
+    pub fn handle_peer_message(
+        &mut self,
+        message: PeerMessage<'_>,
+        tc: &mut TorrentContext,
+    ) -> Result<Vec<PeerAction>, BitTorrentError> {
+        let mut actions = Vec::new();
+        self.handle_peer_message_into(message, tc, &mut actions)?;
         Ok(actions)
     }
 

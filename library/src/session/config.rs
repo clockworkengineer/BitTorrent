@@ -102,6 +102,12 @@ pub struct SessionConfig {
     pub webseed_timeout_secs: u64,
     /// When `true`, blocks outbound HTTP tracker and WebSeed requests to loopback/private/link-local IPs (SSRF guard, default: false).
     pub block_private_tracker_ips: bool,
+    /// Injectable monotonic microsecond clock for deterministic testing and embedded targets.
+    pub clock: Arc<dyn crate::io_traits::MonotonicClock>,
+    /// Injectable cryptographic entropy source for MSE/DH key generation.
+    pub entropy: Arc<dyn crate::io_traits::EntropySource>,
+    /// Optional per-session BEP-10 extension handler registry override.
+    pub extension_registry: Option<Arc<crate::network::extension_handler::ExtensionRegistry>>,
 }
 
 pub trait ChokingStrategy: Send + Sync {
@@ -208,6 +214,9 @@ impl Default for SessionConfig {
             webseed_max_cooldown_secs: 300,
             webseed_timeout_secs: 15,
             block_private_tracker_ips: false,
+            clock: Arc::new(crate::io_traits::StdMonotonicClock::new()),
+            entropy: Arc::new(crate::io_traits::StdEntropySource),
+            extension_registry: None,
         }
     }
 }

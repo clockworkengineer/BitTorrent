@@ -116,6 +116,12 @@ const PRIME: U768 = U768::from_be_hex(
      4FE1356D6D51C245E485B576625E7EC6F44C42E9A63A3620FFFFFFFFFFFFFFFF",
 );
 
+const ODD_PRIME: Odd<U768> = Odd::from_be_hex(
+    "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74\
+     020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F1437\
+     4FE1356D6D51C245E485B576625E7EC6F44C42E9A63A3620FFFFFFFFFFFFFFFF",
+);
+
 /// A Diffie-Hellman key negotiator using the 768-bit Oakley Group 1 prime.
 ///
 /// Each side generates a random private key and computes a public key as
@@ -141,7 +147,7 @@ impl DiffieHellman {
     #[must_use]
     pub fn from_private_bytes(private_bytes: [u8; 96]) -> Self {
         let private_key = U768::from_be_slice(&private_bytes);
-        let params = FixedMontyParams::new(Odd::new(PRIME).expect("MSE prime is odd"));
+        let params = FixedMontyParams::new(ODD_PRIME);
         let g = FixedMontyForm::new(&U768::from(2u8), &params);
         let public_key_big = g.pow(&private_key).retrieve();
         let public_key: [u8; 96] = public_key_big.to_be_bytes().into();
@@ -202,7 +208,7 @@ impl DiffieHellman {
     /// byte array. Both sides produce the same secret: `G^(a*b) mod P = G^(b*a) mod P`.
     pub fn compute_shared_secret(&self, remote_public_key: [u8; 96]) -> [u8; 96] {
         let remote_pub_big = U768::from_be_slice(&remote_public_key);
-        let params = FixedMontyParams::new(Odd::new(PRIME).expect("MSE prime is odd"));
+        let params = FixedMontyParams::new(ODD_PRIME);
         let remote_res = FixedMontyForm::new(&remote_pub_big, &params);
         let secret_big = remote_res.pow(&self.private_key).retrieve();
         secret_big.to_be_bytes().into()

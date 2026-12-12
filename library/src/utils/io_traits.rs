@@ -38,6 +38,39 @@ pub trait BlockStorage: BlockReader + BlockWriter {}
 
 impl<T: BlockReader + BlockWriter + ?Sized> BlockStorage for T {}
 
+/// Hardware-agnostic cooperative cancellation token for structured shutdown of background workers.
+#[derive(Debug, Clone)]
+pub struct CancellationToken {
+    cancelled: alloc::sync::Arc<core::sync::atomic::AtomicBool>,
+}
+
+impl Default for CancellationToken {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CancellationToken {
+    /// Creates a new active (non-cancelled) `CancellationToken`.
+    pub fn new() -> Self {
+        Self {
+            cancelled: alloc::sync::Arc::new(core::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+
+    /// Signals cancellation to all clones of this token.
+    pub fn cancel(&self) {
+        self.cancelled
+            .store(true, core::sync::atomic::Ordering::Release);
+    }
+
+    /// Returns `true` if cancellation has been requested.
+    #[inline]
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(core::sync::atomic::Ordering::Acquire)
+    }
+}
+
 /// Hardware-agnostic monotonic microsecond clock for `#![no_std]` / embedded systems
 /// (e.g. ARM DWT cycle counter, RTOS tick timer, or Embassy `Instant`).
 pub trait MonotonicClock: Send + Sync {

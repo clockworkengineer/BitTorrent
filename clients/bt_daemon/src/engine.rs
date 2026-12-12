@@ -17,6 +17,9 @@ pub struct Engine {
     pub download_dir: String,
     pub pool: TorrentSessionPool,
     pub repository: Arc<dyn StateRepository>,
+    /// Optional administrator-configured root directory confining `torrent_path` reads
+    /// and `download_dir` writes on `add_session_in_dir` (`--allowed-root`).
+    pub allowed_root: Option<PathBuf>,
 }
 
 impl Engine {
@@ -31,7 +34,74 @@ impl Engine {
             download_dir,
             pool: TorrentSessionPool::new(),
             repository,
+            allowed_root: None,
         }
+    }
+
+    /// Configures an optional root directory that confines all added `.torrent` and download paths.
+    pub fn with_allowed_root(mut self, root: PathBuf) -> Self {
+        self.allowed_root = Some(root);
+        self
+    }
+
+    /// Verifies that `target` stays strictly within `self.allowed_root` (when configured).
+    fn check_allowed_root(&self, target: &std::path::Path) -> Result<(), String> {
+        let Some(ref root) = self.allowed_root else {
+            return Ok(());
+        };
+        let canon_root = std::fs::canonicalize(root)
+            .map_err(|e| format!("Allowed root is invalid or inaccessible: {}", e))?;
+
+        // Reject explicit parent-dir traversal segments before canonicalizing
+        for comp in target.components() {
+            if matches!(comp, std::path::Component::ParentDir) {
+                return Err(format!(
+                    "Path '{}' contains disallowed '..' traversal segment",
+                    target.display()
+                ));
+            }
+        }
+
+        let resolved = if target.exists() {
+            std::fs::canonicalize(target)
+                .map_err(|e| format!("Cannot canonicalize path '{}': {}", target.display(), e))?
+        } else {
+            // Walk up to the deepest existing ancestor and canonicalize it
+            let mut ancestor = target.to_path_buf();
+            let mut tail = Vec::new();
+            while !ancestor.exists() {
+                let Some(name) = ancestor.file_name() else {
+                    return Err(format!(
+                        "Path '{}' has no existing ancestor within allowed root",
+                        target.display()
+                    ));
+                };
+                tail.push(name.to_os_string());
+                if !ancestor.pop() {
+                    break;
+                }
+            }
+            let mut base = std::fs::canonicalize(&ancestor).map_err(|e| {
+                format!(
+                    "Cannot canonicalize ancestor '{}': {}",
+                    ancestor.display(),
+                    e
+                )
+            })?;
+            for part in tail.into_iter().rev() {
+                base.push(part);
+            }
+            base
+        };
+
+        if !resolved.starts_with(&canon_root) {
+            return Err(format!(
+                "Path '{}' escapes configured --allowed-root '{}'",
+                target.display(),
+                canon_root.display()
+            ));
+        }
+        Ok(())
     }
 
     /// Serializes active torrents and persists state and fastresume data to disk.
@@ -114,7 +184,9 @@ impl Engine {
                 .unwrap_or(&self.download_dir),
         );
 
+        self.check_allowed_root(&download_dir_buf)?;
         if !torrent_path.starts_with("magnet:?") {
+            self.check_allowed_root(&torrent_path_buf)?;
             let meta = std::fs::symlink_metadata(&torrent_path_buf)
                 .map_err(|_| "Torrent file does not exist or is inaccessible".to_string())?;
             if meta.file_type().is_symlink() || !meta.is_file() {
@@ -227,5 +299,64 @@ impl Engine {
     /// Stops and terminates all sessions in the pool.
     pub fn stop_all(&mut self) {
         self.pool.stop_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::repository::InMemoryStateRepository;
+
+    #[test]
+    fn test_hardening_allowed_root_blocks_escaping_paths() {
+        let base = std::env::temp_dir().join(format!("bt_daemon_root_test_{}", std::process::id()));
+        let allowed = base.join("allowed");
+        let outside = base.join("outside");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&allowed).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let outside_torrent = outside.join("evil.torrent");
+        std::fs::write(&outside_torrent, b"d4:infod4:name1:aee").unwrap();
+
+        let repo = Arc::new(InMemoryStateRepository::new(allowed.join("resume")));
+        let mut engine = Engine::with_repository(repo, allowed.to_string_lossy().to_string())
+            .with_allowed_root(allowed.clone());
+
+        // 1. Escaping download_dir override must be rejected
+        let err1 = engine
+            .add_session_in_dir(
+                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into(),
+                Some(outside.to_string_lossy().to_string()),
+                None,
+                None,
+            )
+            .expect_err("download_dir outside --allowed-root must be rejected");
+        assert!(err1.contains("escapes"));
+
+        // 2. Parent-dir traversal in download_dir must be rejected
+        let traversal = format!("{}/../outside", allowed.display());
+        let err2 = engine
+            .add_session_in_dir(
+                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into(),
+                Some(traversal),
+                None,
+                None,
+            )
+            .expect_err(".. traversal in download_dir must be rejected");
+        assert!(err2.contains(".."));
+
+        // 3. Escaping .torrent file path must be rejected
+        let err3 = engine
+            .add_session_in_dir(
+                outside_torrent.to_string_lossy().to_string(),
+                None,
+                None,
+                None,
+            )
+            .expect_err(".torrent path outside --allowed-root must be rejected");
+        assert!(err3.contains("escapes"));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

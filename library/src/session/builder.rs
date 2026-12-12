@@ -478,6 +478,27 @@ impl TorrentSessionBuilder<Ready> {
         self
     }
 
+    /// Injects a custom [`MonotonicClock`](crate::io_traits::MonotonicClock) for deterministic tests or embedded targets.
+    pub fn clock(mut self, clock: Arc<dyn crate::io_traits::MonotonicClock>) -> Self {
+        self.config.clock = clock;
+        self
+    }
+
+    /// Injects a custom [`EntropySource`](crate::io_traits::EntropySource) for hardware TRNG or deterministic tests.
+    pub fn entropy(mut self, entropy: Arc<dyn crate::io_traits::EntropySource>) -> Self {
+        self.config.entropy = entropy;
+        self
+    }
+
+    /// Injects a custom per-session BEP-10 [`ExtensionRegistry`](crate::network::extension_handler::ExtensionRegistry).
+    pub fn extension_registry(
+        mut self,
+        registry: Arc<crate::network::extension_handler::ExtensionRegistry>,
+    ) -> Self {
+        self.config.extension_registry = Some(registry);
+        self
+    }
+
     /// Consumes the builder and constructs the `TorrentSession`.
     ///
     /// # Errors

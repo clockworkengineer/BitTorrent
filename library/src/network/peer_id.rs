@@ -3,10 +3,15 @@
 //! Generates a unique peer ID for the local client using a client identifier prefix
 //! and a random alphanumeric suffix.
 
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+#[cfg(feature = "std")]
 use rand::Rng;
 
 /// Generates a unique 20-byte BitTorrent Peer ID conforming to the Azureus-style client ID.
 /// It uses the prefix `-AZ1000-` and appends a 12-character random alphanumeric string.
+#[cfg(feature = "std")]
 pub fn get() -> String {
     let mut rng = rand::thread_rng();
     let chars: String = (0..12)
@@ -29,7 +34,7 @@ pub fn parse_peer_client(peer_id: &[u8]) -> String {
 
     // Azureus-style: -XX1234-
     if peer_id[0] == b'-' && peer_id[7] == b'-' {
-        let code = match std::str::from_utf8(&peer_id[1..3]) {
+        let code = match core::str::from_utf8(&peer_id[1..3]) {
             Ok(s) => s,
             Err(_) => return "Unknown".to_string(),
         };
@@ -78,13 +83,13 @@ pub fn parse_peer_client(peer_id: &[u8]) -> String {
             b'U' => "UPnP",
             _ => "Shadow-style",
         };
-        if let Ok(s) = std::str::from_utf8(&peer_id[1..6]) {
+        if let Ok(s) = core::str::from_utf8(&peer_id[1..6]) {
             return format!("{} {}", name, s);
         }
     }
 
     // Fallback: ASCII representation if printable
-    if let Ok(s) = std::str::from_utf8(&peer_id[..8]) {
+    if let Ok(s) = core::str::from_utf8(&peer_id[..8]) {
         if s.chars().all(|c| c.is_ascii_graphic()) {
             return s.to_string();
         }

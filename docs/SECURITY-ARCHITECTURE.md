@@ -61,7 +61,7 @@ All 49 regression and hardening tests in [`library/tests/security_vulnerability_
 - **Unix Domain Sockets**: Socket file permissions are restricted to `0o600` (owner read/write only).
 - **Resource Caps**: IPC frames are capped at **64 KiB** and concurrent IPC clients are capped at **32** (enforced via `ConcurrencyGuard`).
 - **Embedded Media Stream Server**: Binds to `127.0.0.1` by default, caps concurrent HTTP streams at **32**, enforces 16 KiB / 128-header limits, validates `Host` headers against DNS rebinding, returns `416 Range Not Satisfiable` on inverted byte ranges, and avoids wildcard CORS headers.
-- **Confined `delete_data`**: Removing a torrent with data deletion verifies that every target file resolves strictly inside the session's canonicalized download root before unlinking.
+- **Confined `delete_data` & Optional `--allowed-root`**: Removing a torrent with data deletion verifies that every target file resolves strictly inside the session's canonicalized download root before unlinking. Passing `--allowed-root <dir>` to `bt_daemon` also confines all `IpcMessage::Add` `.torrent` reads and `download_dir` writes to the configured canonicalized root (rejecting `..` traversals and external paths).
 
 ---
 
@@ -86,6 +86,5 @@ The following defense-in-depth items are not yet implemented and remain tracked 
 
 | Priority | Area | Gap / Risk | Recommended Remediation |
 | :--- | :--- | :--- | :--- |
-| **Medium** | **`bt_webui` / `bt_daemon` Path Allowlist** (`clients/bt_webui/src/lib.rs`, `clients/bt_daemon/src/ipc_handler.rs`) | An authenticated `bt_webui` caller can specify any local `torrent_path` or `download_dir` accessible to the `bt_daemon` OS user. | Add an optional `--allowed-root <dir>` daemon policy that restricts both `torrent_path` reads and `download_dir` writes to an administrator-approved subtree. |
 | **Medium** | **MSE / PE Profile Negotiation Parity** (`library/src/network/mse.rs`) | MSE now uses 768-bit DH and RC4-drop1024, but omits full VC/crypto-method profile negotiation and is intended for DPI obfuscation rather than authenticated confidentiality. | Implement standard MSE VC/crypto-provide negotiation; document clearly that MSE does not replace TLS/VPN confidentiality. |
 | **Low** | **Transitive Unmaintained GUI Crates** (`Cargo.lock`) | `cargo audit` reports 0 vulnerabilities, but 4 allowed `unmaintained` warnings remain from `egui`/`rfd` transitive dependencies (`ttf-parser`, `zbus_names`, `zvariant`, `zvariant_derive`). | Upgrade `egui`/`eframe` and `rfd` when upstream releases drop these transitive crates. |

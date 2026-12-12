@@ -74,6 +74,37 @@ pub enum BitTorrentError {
     SessionClosed,
 }
 
+impl BitTorrentError {
+    /// Returns `true` if this error represents a transient condition (e.g. I/O timeout,
+    /// `WouldBlock`, or temporary tracker error) that a caller may safely retry.
+    pub fn is_retryable(&self) -> bool {
+        match self {
+            #[cfg(feature = "std")]
+            BitTorrentError::Io(e) => matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock
+                    | std::io::ErrorKind::TimedOut
+                    | std::io::ErrorKind::Interrupted
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+            ),
+            BitTorrentError::Tracker(_) => true,
+            _ => false,
+        }
+    }
+
+    /// Returns `true` if this error indicates an adversarial or security-boundary violation
+    /// (e.g. oversized wire frame, hash mismatch, or protocol violation).
+    pub fn is_security_violation(&self) -> bool {
+        matches!(
+            self,
+            BitTorrentError::MessageTooLarge(_)
+                | BitTorrentError::PieceHashMismatch(_)
+                | BitTorrentError::ProtocolViolation { .. }
+        )
+    }
+}
+
 impl core::fmt::Display for BitTorrentError {
     /// Formats the error for user-facing display.
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

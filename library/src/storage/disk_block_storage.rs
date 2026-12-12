@@ -80,11 +80,15 @@ impl FileHandleCache {
         }
 
         self.touch(path);
-        Ok(&mut self
-            .handles
+        self.handles
             .get_mut(path)
-            .expect("entry just inserted")
-            .file)
+            .map(|e| &mut e.file)
+            .ok_or_else(|| {
+                BitTorrentError::Io(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "File handle cache entry missing after insert",
+                ))
+            })
     }
 
     fn clear(&mut self) {

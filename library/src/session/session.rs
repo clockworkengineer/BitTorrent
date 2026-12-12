@@ -516,13 +516,7 @@ impl TorrentSession {
                         let ctx2 = context_clone.clone();
                         let mgr2 = manager_clone.clone();
                         let workers = peer_workers.clone();
-                        let handle = thread::spawn(move || {
-                            futures::executor::block_on(self::worker::handle_peer_session(
-                                peer_details,
-                                ctx2,
-                                mgr2,
-                            ));
-                        });
+                        let handle = spawn_supervised_peer_worker(peer_details, ctx2, mgr2);
                         workers.lock_safe().push(handle);
                     }
                 }
@@ -1165,13 +1159,7 @@ impl TorrentSession {
         let manager_clone = self.manager.clone();
         let peer_workers = self.peer_workers.clone();
 
-        let handle = thread::spawn(move || {
-            futures::executor::block_on(self::worker::handle_peer_session(
-                peer_details,
-                context,
-                manager_clone,
-            ));
-        });
+        let handle = spawn_supervised_peer_worker(peer_details, context, manager_clone);
         peer_workers.lock_safe().push(handle);
 
         Ok(())
@@ -1284,13 +1272,7 @@ impl TorrentSession {
                             let mgr2 = manager.clone();
                             let peer_workers2 = peer_workers.clone();
 
-                            let handle = thread::spawn(move || {
-                                futures::executor::block_on(self::worker::handle_peer_session(
-                                    peer_details,
-                                    ctx2,
-                                    mgr2,
-                                ));
-                            });
+                            let handle = spawn_supervised_peer_worker(peer_details, ctx2, mgr2);
                             peer_workers2.lock_safe().push(handle);
                         }
                     }
@@ -1424,6 +1406,31 @@ fn spawn_stats_loop_magnet(
             }
         }
     }));
+}
+
+/// Spawns a peer worker thread wrapped in `catch_unwind` supervision so an unexpected panic
+/// inside a single peer handler is logged and isolated without terminating the session.
+fn spawn_supervised_peer_worker(
+    peer_details: PeerDetails,
+    context: Arc<Mutex<TorrentContext>>,
+    manager: Option<Arc<Manager>>,
+) -> thread::JoinHandle<()> {
+    let peer_ip = peer_details.ip.clone();
+    thread::spawn(move || {
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            futures::executor::block_on(self::worker::handle_peer_session(
+                peer_details,
+                context,
+                manager,
+            ));
+        }));
+        if res.is_err() {
+            log_debug!(
+                "[supervisor] Peer worker for {} panicked; isolated and terminated safely",
+                peer_ip
+            );
+        }
+    })
 }
 
 impl super::config::ChokingStrategy for super::config::StandardChoking {

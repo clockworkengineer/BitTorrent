@@ -155,9 +155,7 @@ pub use network::mse;
 pub use network::nat;
 #[cfg(feature = "std")]
 pub use network::peer;
-#[cfg(feature = "std")]
 pub use network::peer_id;
-#[cfg(feature = "std")]
 pub use network::peer_id::parse_peer_client;
 pub use network::peer_message;
 #[cfg(feature = "std")]

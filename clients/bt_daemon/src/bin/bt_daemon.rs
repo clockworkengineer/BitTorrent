@@ -15,12 +15,18 @@ use torrent_client_shared::{IpcMessage, IpcReply};
 
 fn main() {
     let mut stream_port = 8081u16;
+    let mut allowed_root: Option<PathBuf> = None;
     let args: Vec<String> = std::env::args().collect();
     let mut i = 1;
     while i < args.len() {
         if (args[i] == "--stream-port" || args[i] == "-s") && i + 1 < args.len() {
             if let Ok(p) = args[i + 1].parse::<u16>() {
                 stream_port = p;
+            }
+            i += 2;
+        } else if args[i] == "--allowed-root" && i + 1 < args.len() {
+            if !args[i + 1].is_empty() {
+                allowed_root = Some(PathBuf::from(&args[i + 1]));
             }
             i += 2;
         } else {
@@ -34,7 +40,11 @@ fn main() {
     let state_file = state_dir.join("daemon_state.json");
 
     let repository = DaemonStateRepository::new(state_file);
-    let engine = Arc::new(Mutex::new(Engine::new(repository, "downloads".to_string())));
+    let mut engine_instance = Engine::new(repository, "downloads".to_string());
+    if let Some(root) = allowed_root {
+        engine_instance = engine_instance.with_allowed_root(root);
+    }
+    let engine = Arc::new(Mutex::new(engine_instance));
 
     // Load existing state
     {

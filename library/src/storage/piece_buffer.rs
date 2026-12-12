@@ -232,7 +232,7 @@ impl BlockBufferPool {
 /// RAII handle wrapping a pooled buffer that returns the buffer to its pool on `Drop`.
 #[derive(Debug)]
 pub struct PooledBlockBuffer {
-    buffer: Option<Vec<u8>>,
+    buffer: Vec<u8>,
     pool: Arc<BlockBufferPool>,
 }
 
@@ -240,10 +240,7 @@ impl PooledBlockBuffer {
     /// Acquires an RAII-guarded buffer with at least `required_capacity` from `pool`.
     pub fn acquire(pool: Arc<BlockBufferPool>, required_capacity: usize) -> Self {
         let buf = pool.acquire(required_capacity);
-        PooledBlockBuffer {
-            buffer: Some(buf),
-            pool,
-        }
+        PooledBlockBuffer { buffer: buf, pool }
     }
 
     /// Acquires an RAII-guarded 16 KiB block buffer from `pool`.
@@ -253,17 +250,17 @@ impl PooledBlockBuffer {
 
     /// Extracts the inner `Vec<u8>`, disassociating it from the pool (will not return on drop).
     pub fn take(mut self) -> Vec<u8> {
-        self.buffer.take().unwrap_or_default()
+        std::mem::take(&mut self.buffer)
     }
 
     /// Returns a reference to the underlying buffer.
     pub fn as_vec(&self) -> &Vec<u8> {
-        self.buffer.as_ref().expect("Buffer has been taken")
+        &self.buffer
     }
 
     /// Returns a mutable reference to the underlying buffer.
     pub fn as_vec_mut(&mut self) -> &mut Vec<u8> {
-        self.buffer.as_mut().expect("Buffer has been taken")
+        &mut self.buffer
     }
 }
 
@@ -294,7 +291,8 @@ impl AsMut<[u8]> for PooledBlockBuffer {
 
 impl Drop for PooledBlockBuffer {
     fn drop(&mut self) {
-        if let Some(buf) = self.buffer.take() {
+        let buf = std::mem::take(&mut self.buffer);
+        if buf.capacity() > 0 {
             self.pool.release(buf);
         }
     }

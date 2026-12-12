@@ -178,7 +178,7 @@ pub async fn perform_handshake(
     // MSE Diffie-Hellman handshake negotiation (only when enabled in config)
     #[cfg(feature = "mse")]
     if config.mse_enabled {
-        let dh = crate::mse::DiffieHellman::new();
+        let dh = crate::mse::DiffieHellman::new_with_entropy(config.entropy.as_ref());
         let local_pub_bytes = dh.public_key;
         if net.write(&local_pub_bytes).await.is_err() {
             mark_peer_dead(manager, &peer_details.ip);
