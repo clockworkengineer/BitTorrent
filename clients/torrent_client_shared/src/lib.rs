@@ -2,11 +2,43 @@ use bittorrent_rs::TorrentSession;
 use bittorrent_rs::internals::TorrentContext;
 use std::sync::mpsc;
 
+pub mod hooks;
+pub use hooks::{HookConfig, HookContext, expand_hook_args, run_hook};
+
 pub mod ipc;
 pub use ipc::{DaemonClient, IpcClient, IpcDaemonClient};
 
 pub mod media;
 pub use media::{detect_mime_type, find_primary_media_file, is_media_filename};
+
+pub mod metadata;
+pub use metadata::{
+    Category, MetadataStore, TorrentMeta, WatchFolderConfig, WatchPostIngest, scan_watch_folder,
+};
+
+pub mod queue;
+pub use queue::{
+    QueueAction, QueueItem, QueuePolicy, SeedLimitAction, SeedLimitPolicy, evaluate_queue,
+    evaluate_seed_limits, move_completed_files,
+};
+
+pub mod rss;
+pub use rss::{
+    RssFeed, RssItem, RssRule, RssState, evaluate_rss_rules, parse_rss_xml, rule_matches,
+    wildcard_match_ci,
+};
+
+pub mod scheduler;
+pub use scheduler::{
+    BandwidthSchedule, DAY_FRI, DAY_MON, DAY_SAT, DAY_SUN, DAY_THU, DAY_TUE, DAY_WED, DAYS_ALL,
+    DAYS_WEEKDAYS, DAYS_WEEKEND,
+};
+
+pub mod search;
+pub use search::{SearchProvider, SearchResult, build_torznab_search_url, parse_torznab_xml};
+
+pub mod subtitles;
+pub use subtitles::{find_matching_subtitles, is_subtitle_filename, srt_to_webvtt};
 
 pub mod stream;
 pub use stream::{

@@ -211,7 +211,8 @@ pub use core::magnet::{
 pub use core::metainfo::{FileDetails, FilePriority, MetaInfoFile};
 #[cfg(feature = "std")]
 pub use core::selector::{
-    PieceSelector, RarestFirstSelector, SequentialSelector, StreamingPieceSelector,
+    EdgePrioritySelector, PieceSelector, RarestFirstSelector, SequentialSelector,
+    StreamingPieceSelector,
 };
 pub use network::holepunch::{HolepunchErrorCode, HolepunchMessage, HolepunchMessageType};
 #[cfg(feature = "std")]
@@ -273,6 +274,9 @@ pub use core::torrent_upgrader::{TorrentExportFormat, TorrentUpgradeReport, Torr
 #[cfg(all(feature = "std", feature = "dht"))]
 pub use network::dht::Dht;
 #[cfg(feature = "std")]
+pub use network::interface_bind::{BoundSocketFactory, InterfaceBindConfig};
+pub use network::ip_filter::IpFilter;
+#[cfg(feature = "std")]
 pub use network::latency_profiler::{PeerLatencyProfile, PeerLatencySummary, SwarmLatencyProfiler};
 #[cfg(feature = "std")]
 pub use network::peer_event::{
@@ -280,6 +284,9 @@ pub use network::peer_event::{
 };
 #[cfg(all(feature = "std", feature = "mse"))]
 pub use network::peer_network::EncryptedSocket;
+#[cfg(feature = "std")]
+pub use network::proxy::{ProxyConfig, ProxyKind, ProxySocketFactory};
+pub use network::rate_limiter::RateLimiter;
 #[cfg(all(feature = "std", feature = "utp"))]
 pub use network::utp::{
     DelayBucket, DelayTracker, LedbatCongestionController, LossRecoveryState, SentPacket,
@@ -305,7 +312,7 @@ pub use session::choking_policy::{
 #[cfg(feature = "std")]
 pub use session::client::TorrentClient;
 #[cfg(feature = "std")]
-pub use session::config::{ChokingStrategy, SessionConfig, StandardChoking};
+pub use session::config::{ChokingStrategy, EncryptionMode, SessionConfig, StandardChoking};
 #[cfg(feature = "std")]
 pub use session::events::{EventBroadcaster, SessionEvent};
 #[cfg(feature = "std")]

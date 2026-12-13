@@ -80,6 +80,19 @@ pub fn start_webseed_loop(
 
                 // Try downloading from candidate web seed mirrors in ranked order
                 for url in &candidate_mirrors {
+                    let (global_dl, session_dl) = {
+                        let ctx = context.lock_safe();
+                        (
+                            ctx.config.global_download_limiter.clone(),
+                            ctx.download_limiter.clone(),
+                        )
+                    };
+                    crate::network::rate_limiter::acquire_pair_blocking(
+                        global_dl.as_ref(),
+                        &session_dl,
+                        length as u64,
+                        Duration::from_secs(2),
+                    );
                     let req_start = Instant::now();
                     match download_block_from_webseed(
                         &context,

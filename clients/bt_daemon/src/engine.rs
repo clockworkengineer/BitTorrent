@@ -20,6 +20,14 @@ pub struct Engine {
     /// Optional administrator-configured root directory confining `torrent_path` reads
     /// and `download_dir` writes on `add_session_in_dir` (`--allowed-root`).
     pub allowed_root: Option<PathBuf>,
+    /// Shared global download bandwidth limiter (`0` = unlimited).
+    pub global_download_limiter: Arc<bittorrent_rs::RateLimiter>,
+    /// Shared global upload bandwidth limiter (`0` = unlimited).
+    pub global_upload_limiter: Arc<bittorrent_rs::RateLimiter>,
+    /// Active queue concurrency policy.
+    pub queue_policy: torrent_client_shared::QueuePolicy,
+    /// Global share-ratio / seed-time stop policy.
+    pub seed_limit_policy: torrent_client_shared::SeedLimitPolicy,
 }
 
 impl Engine {
@@ -35,7 +43,17 @@ impl Engine {
             pool: TorrentSessionPool::new(),
             repository,
             allowed_root: None,
+            global_download_limiter: Arc::new(bittorrent_rs::RateLimiter::unlimited()),
+            global_upload_limiter: Arc::new(bittorrent_rs::RateLimiter::unlimited()),
+            queue_policy: torrent_client_shared::QueuePolicy::default(),
+            seed_limit_policy: torrent_client_shared::SeedLimitPolicy::default(),
         }
+    }
+
+    /// Updates global download and upload rate limits in bytes/sec (`0` = unlimited).
+    pub fn set_global_rate_limits(&self, download_bps: u64, upload_bps: u64) {
+        self.global_download_limiter.set_limit(download_bps);
+        self.global_upload_limiter.set_limit(upload_bps);
     }
 
     /// Configures an optional root directory that confines all added `.torrent` and download paths.
@@ -207,6 +225,8 @@ impl Engine {
         }
 
         let mut config = bittorrent_rs::session::SessionConfig::default();
+        config.global_download_limiter = Some(self.global_download_limiter.clone());
+        config.global_upload_limiter = Some(self.global_upload_limiter.clone());
         if bitfield_hex.is_some() && fast_resume_file.is_none() {
             config.skip_hash_check = true;
         }

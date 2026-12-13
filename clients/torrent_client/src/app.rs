@@ -84,6 +84,18 @@ pub struct TorrentClientApp {
     pub selected_torrent_indices: HashSet<usize>,
     /// Prevents repeated execution of shutdown routines across exit hooks.
     pub shutting_down: bool,
+    /// Shared global download rate limiter enforced across all active sessions.
+    pub global_download_limiter: std::sync::Arc<bittorrent_rs::RateLimiter>,
+    /// Shared global upload rate limiter enforced across all active sessions.
+    pub global_upload_limiter: std::sync::Arc<bittorrent_rs::RateLimiter>,
+    /// Active state of the Create Torrent Wizard modal.
+    pub create_torrent_modal: Option<crate::ui::creator::CreateTorrentState>,
+    /// Single-instance loopback listener receiving URIs forwarded from secondary launches.
+    pub single_instance_guard: Option<crate::single_instance::SingleInstanceGuard>,
+    /// Input buffer for manually adding a tracker URL in the Trackers tab.
+    pub new_tracker_input: String,
+    /// Input buffer for manually connecting a peer (`ip:port`) in the Peers tab.
+    pub new_peer_input: String,
 }
 
 impl TorrentClientApp {
@@ -125,6 +137,12 @@ impl TorrentClientApp {
             window_y: None,
             window_maximized: None,
             shutting_down: false,
+            global_download_limiter: std::sync::Arc::new(bittorrent_rs::RateLimiter::unlimited()),
+            global_upload_limiter: std::sync::Arc::new(bittorrent_rs::RateLimiter::unlimited()),
+            create_torrent_modal: None,
+            single_instance_guard: None,
+            new_tracker_input: String::new(),
+            new_peer_input: String::new(),
         }
     }
 
@@ -195,10 +213,32 @@ impl TorrentClientApp {
         }
     }
 
-    /// Toggles turtle speed throttle mode.
+    /// Toggles turtle speed throttle mode and immediately updates global rate limiters.
     pub fn toggle_turtle_mode(&mut self) {
         self.settings.turtle_mode = !self.settings.turtle_mode;
+        self.apply_rate_limits();
         self.save_state();
+    }
+
+    /// Recomputes and applies effective global download/upload limits (Turtle Mode or Schedule).
+    pub fn apply_rate_limits(&self) {
+        let turtle_effective =
+            self.settings.turtle_mode || self.settings.bandwidth_schedule.is_active_now_utc();
+        let (down_kib, up_kib) = if turtle_effective {
+            (
+                self.settings.turtle_download_kib,
+                self.settings.turtle_upload_kib,
+            )
+        } else {
+            (
+                self.settings.max_download_speed_kib,
+                self.settings.max_upload_speed_kib,
+            )
+        };
+        self.global_download_limiter
+            .set_limit(down_kib.saturating_mul(1024));
+        self.global_upload_limiter
+            .set_limit(up_kib.saturating_mul(1024));
     }
 
     /// Starts streaming the selected torrent session or a specific file within it.
@@ -316,6 +356,7 @@ impl eframe::App for TorrentClientApp {
         if !self.state_loaded {
             self.state_loaded = true;
             self.load_state();
+            self.apply_rate_limits();
             self.settings.theme.apply(ctx);
             if !self.torrent_path.is_empty() {
                 self.open_add_torrent_modal(&self.torrent_path.clone());
@@ -494,8 +535,24 @@ impl eframe::App for TorrentClientApp {
         // Drag & Drop Hover Overlay
         self.draw_drag_and_drop_overlay(ctx);
 
+        // Drain any URIs forwarded from secondary single-instance launches (e.g. browser magnet clicks)
+        let mut forwarded_uri = None;
+        if let Some(ref guard) = self.single_instance_guard
+            && let Ok(uri) = guard.rx.try_recv()
+        {
+            forwarded_uri = Some(uri);
+        }
+        if let Some(uri) = forwarded_uri {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.apply_initial_launch_args(Some(uri), None);
+        }
+
+        // Keep scheduled Turtle Mode limits synchronized
+        self.apply_rate_limits();
+
         // Modal Dialog Windows
         self.draw_add_torrent_dialog(ctx);
+        self.draw_create_torrent_dialog(ctx);
         self.draw_magnet_input_dialog(ctx);
         self.draw_about_dialog(ctx);
         self.draw_settings_dialog(ctx);

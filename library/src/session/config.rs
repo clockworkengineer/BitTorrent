@@ -108,6 +108,36 @@ pub struct SessionConfig {
     pub entropy: Arc<dyn crate::io_traits::EntropySource>,
     /// Optional per-session BEP-10 extension handler registry override.
     pub extension_registry: Option<Arc<crate::network::extension_handler::ExtensionRegistry>>,
+    /// Per-session download speed cap in bytes/sec (`0` = unlimited).
+    pub max_download_bps: u64,
+    /// Per-session upload speed cap in bytes/sec (`0` = unlimited).
+    pub max_upload_bps: u64,
+    /// Optional shared global download rate limiter across multiple sessions.
+    pub global_download_limiter: Option<Arc<crate::network::rate_limiter::RateLimiter>>,
+    /// Optional shared global upload rate limiter across multiple sessions.
+    pub global_upload_limiter: Option<Arc<crate::network::rate_limiter::RateLimiter>>,
+    /// MSE/PE encryption policy (`Disabled`, `Preferred`, `Required`).
+    pub encryption_mode: EncryptionMode,
+    /// Optional IPv4/IPv6 blocklist filter applied to inbound/outbound peers.
+    pub ip_filter: Option<Arc<crate::network::ip_filter::IpFilter>>,
+    /// Optional SOCKS5 / HTTP CONNECT proxy configuration.
+    pub proxy: Option<crate::network::proxy::ProxyConfig>,
+    /// Network interface binding and VPN kill-switch configuration.
+    pub interface_bind: crate::network::interface_bind::InterfaceBindConfig,
+    /// Anonymous mode: suppresses local IP reporting, LSD, UPnP/NAT-PMP, and client version fingerprint.
+    pub anonymous_mode: bool,
+}
+
+/// Message Stream Encryption (MSE / PE) connection policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EncryptionMode {
+    /// Plaintext only (do not negotiate MSE).
+    Disabled,
+    /// Prefer MSE encryption when supported, fall back to plaintext.
+    #[default]
+    Preferred,
+    /// Require MSE encryption; reject plaintext peers.
+    Required,
 }
 
 pub trait ChokingStrategy: Send + Sync {
@@ -217,6 +247,15 @@ impl Default for SessionConfig {
             clock: Arc::new(crate::io_traits::StdMonotonicClock::new()),
             entropy: Arc::new(crate::io_traits::StdEntropySource),
             extension_registry: None,
+            max_download_bps: 0,
+            max_upload_bps: 0,
+            global_download_limiter: None,
+            global_upload_limiter: None,
+            encryption_mode: EncryptionMode::Preferred,
+            ip_filter: None,
+            proxy: None,
+            interface_bind: crate::network::interface_bind::InterfaceBindConfig::default(),
+            anonymous_mode: false,
         }
     }
 }

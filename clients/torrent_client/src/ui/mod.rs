@@ -1,3 +1,4 @@
+pub mod creator;
 pub mod details;
 pub mod dialogs;
 pub mod format;

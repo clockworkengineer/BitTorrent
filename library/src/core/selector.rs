@@ -146,3 +146,125 @@ impl PieceSelector for StreamingPieceSelector {
         None
     }
 }
+
+/// "Download First & Last Pieces First" selector decorator.
+///
+/// Prioritizes the first `edge_count` and last `edge_count` wanted pieces of the torrent
+/// (ideal for instant media container header/index preview without full sequential mode),
+/// then delegates all remaining pieces to the wrapped inner [`PieceSelector`] (e.g.
+/// [`RarestFirstSelector`]).
+#[derive(Debug)]
+pub struct EdgePrioritySelector {
+    edge_count: u32,
+    inner: alloc::sync::Arc<dyn PieceSelector>,
+}
+
+impl EdgePrioritySelector {
+    /// Creates a new `EdgePrioritySelector` prioritizing `edge_count` leading and trailing pieces.
+    pub fn new(edge_count: u32, inner: alloc::sync::Arc<dyn PieceSelector>) -> Self {
+        Self {
+            edge_count: edge_count.max(1),
+            inner,
+        }
+    }
+
+    /// Creates an `EdgePrioritySelector` wrapping [`RarestFirstSelector`] with `edge_count = 2`.
+    pub fn rarest_with_edges(edge_count: u32) -> Self {
+        Self::new(edge_count, alloc::sync::Arc::new(RarestFirstSelector))
+    }
+}
+
+impl PieceSelector for EdgePrioritySelector {
+    fn select_piece(
+        &self,
+        availability: &dyn PieceAvailabilityView,
+        peer: &dyn RemotePeerPieceView,
+    ) -> Option<u32> {
+        let total = availability.number_of_pieces() as u32;
+        if total == 0 {
+            return None;
+        }
+        let head_end = self.edge_count.min(total);
+        for piece in 0..head_end {
+            if availability.is_piece_wanted(piece)
+                && !availability.is_piece_local(piece)
+                && !availability.is_piece_verifying(piece)
+                && peer.is_piece_on_remote_peer(piece)
+            {
+                return Some(piece);
+            }
+        }
+        let tail_start = total.saturating_sub(self.edge_count);
+        for piece in tail_start..total {
+            if availability.is_piece_wanted(piece)
+                && !availability.is_piece_local(piece)
+                && !availability.is_piece_verifying(piece)
+                && peer.is_piece_on_remote_peer(piece)
+            {
+                return Some(piece);
+            }
+        }
+        self.inner.select_piece(availability, peer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct MockAvail {
+        total: usize,
+        local: alloc::vec::Vec<bool>,
+    }
+    impl PieceAvailabilityView for MockAvail {
+        fn number_of_pieces(&self) -> usize {
+            self.total
+        }
+        fn piece_length(&self, _piece: u32) -> u32 {
+            16_384
+        }
+        fn peer_count_for_piece(&self, _piece: u32) -> usize {
+            1
+        }
+        fn is_piece_local(&self, piece: u32) -> bool {
+            self.local.get(piece as usize).copied().unwrap_or(false)
+        }
+        fn is_piece_wanted(&self, _piece: u32) -> bool {
+            true
+        }
+        fn is_piece_verifying(&self, _piece: u32) -> bool {
+            false
+        }
+        fn pop_rarest_piece(&self, peer: &dyn RemotePeerPieceView) -> Option<u32> {
+            (0..self.total as u32)
+                .rev()
+                .find(|&p| !self.is_piece_local(p) && peer.is_piece_on_remote_peer(p))
+        }
+    }
+
+    struct AllPeer;
+    impl RemotePeerPieceView for AllPeer {
+        fn is_piece_on_remote_peer(&self, _piece: u32) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn test_edge_priority_selector_picks_first_and_last_before_middle() {
+        let sel = EdgePrioritySelector::rarest_with_edges(2);
+        let mut avail = MockAvail {
+            total: 10,
+            local: alloc::vec![false; 10],
+        };
+        assert_eq!(sel.select_piece(&avail, &AllPeer), Some(0));
+        avail.local[0] = true;
+        assert_eq!(sel.select_piece(&avail, &AllPeer), Some(1));
+        avail.local[1] = true;
+        assert_eq!(sel.select_piece(&avail, &AllPeer), Some(8));
+        avail.local[8] = true;
+        assert_eq!(sel.select_piece(&avail, &AllPeer), Some(9));
+        avail.local[9] = true;
+        // Now falls back to inner selector (mock pops highest remaining = 7)
+        assert_eq!(sel.select_piece(&avail, &AllPeer), Some(7));
+    }
+}

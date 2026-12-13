@@ -541,10 +541,17 @@ pub async fn handle_magnet_bootstrap(
                     assembled.truncate(size);
                 }
                 let matches_hash = if info_hash.len() == 32 {
-                    use sha2::Digest;
-                    let mut hasher = sha2::Sha256::new();
-                    hasher.update(&assembled);
-                    hasher.finalize().as_slice() == info_hash.as_slice()
+                    #[cfg(feature = "v2")]
+                    {
+                        use sha2::Digest;
+                        let mut hasher = sha2::Sha256::new();
+                        hasher.update(&assembled);
+                        hasher.finalize().as_slice() == info_hash.as_slice()
+                    }
+                    #[cfg(not(feature = "v2"))]
+                    {
+                        false
+                    }
                 } else {
                     use sha1::Digest;
                     let mut hasher = sha1::Sha1::new();
@@ -622,6 +629,20 @@ pub async fn send_block_requests(
         };
         match next_req {
             Some((pn, begin, length)) => {
+                let (global_dl, session_dl) = {
+                    let ctx = context.lock_safe();
+                    (
+                        ctx.config.global_download_limiter.clone(),
+                        ctx.download_limiter.clone(),
+                    )
+                };
+                crate::network::rate_limiter::acquire_pair_async(
+                    global_dl.as_ref(),
+                    &session_dl,
+                    length as u64,
+                    Duration::from_secs(2),
+                )
+                .await;
                 if net
                     .write_message(PeerMessage::Request {
                         index: pn,

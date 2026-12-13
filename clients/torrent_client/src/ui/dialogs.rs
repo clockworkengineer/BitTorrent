@@ -649,6 +649,7 @@ impl TorrentClientApp {
             if self.download_dir.is_empty() && !self.settings.default_download_dir.is_empty() {
                 self.download_dir = self.settings.default_download_dir.clone();
             }
+            self.apply_rate_limits();
             self.settings.theme.apply(ctx);
             self.save_state();
             self.show_settings_dialog = false;

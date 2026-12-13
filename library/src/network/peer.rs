@@ -1100,6 +1100,20 @@ impl Peer {
                     begin,
                     block,
                 } => {
+                    let (global_ul, session_ul) = {
+                        let ctx = context.lock_safe();
+                        (
+                            ctx.config.global_upload_limiter.clone(),
+                            ctx.upload_limiter.clone(),
+                        )
+                    };
+                    crate::network::rate_limiter::acquire_pair_async(
+                        global_ul.as_ref(),
+                        &session_ul,
+                        block.len() as u64,
+                        std::time::Duration::from_secs(2),
+                    )
+                    .await;
                     let msg = PeerMessage::Piece {
                         index,
                         begin,

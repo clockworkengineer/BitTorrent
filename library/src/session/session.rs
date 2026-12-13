@@ -1154,6 +1154,12 @@ impl TorrentSession {
                 return Ok(());
             }
         }
+        if let Ok(ip) = peer_details.ip.parse::<std::net::IpAddr>()
+            && let Some(ref filter) = self.context.lock_safe().config.ip_filter
+            && filter.is_blocked(ip)
+        {
+            return Ok(());
+        }
 
         let context = self.context.clone();
         let manager_clone = self.manager.clone();
@@ -1207,6 +1213,32 @@ impl TorrentSession {
         let download_path = context.lock_safe().download_path.clone();
         let config = context.lock_safe().config.clone();
         Self::finalize_assembly(context, download_path, &config, false, false)
+    }
+
+    /// Updates the per-session download bandwidth limit in bytes/sec (`0` = unlimited).
+    pub fn set_download_limit(&self, bytes_per_sec: u64) {
+        self.context
+            .lock_safe()
+            .download_limiter
+            .set_limit(bytes_per_sec);
+    }
+
+    /// Updates the per-session upload bandwidth limit in bytes/sec (`0` = unlimited).
+    pub fn set_upload_limit(&self, bytes_per_sec: u64) {
+        self.context
+            .lock_safe()
+            .upload_limiter
+            .set_limit(bytes_per_sec);
+    }
+
+    /// Returns the per-session download bandwidth limit in bytes/sec (`0` = unlimited).
+    pub fn download_limit(&self) -> u64 {
+        self.context.lock_safe().download_limiter.limit()
+    }
+
+    /// Returns the per-session upload bandwidth limit in bytes/sec (`0` = unlimited).
+    pub fn upload_limit(&self) -> u64 {
+        self.context.lock_safe().upload_limiter.limit()
     }
 
     /// Spawns a background thread that re-announces to the tracker at the interval returned by

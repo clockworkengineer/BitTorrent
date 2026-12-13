@@ -1,7 +1,9 @@
 //! BitTorrent WebUI Gateway Library (`bt_webui`)
 //!
-//! Exposes the Axum HTTP/WebSocket router, security middleware, and `AppState`
-//! backed by an injectable [`DaemonClient`] abstraction (DIP & SRP).
+//! Exposes the Axum HTTP/WebSocket router, security middleware, qBittorrent Web API v2
+//! compatibility shim, and `AppState` backed by an injectable [`DaemonClient`] abstraction (DIP & SRP).
+
+pub mod qbit_compat;
 
 use axum::{
     Json, Router,
@@ -415,6 +417,7 @@ pub async fn security_headers_and_host_guard(
 /// Builds the complete Axum router for `bt_webui` with security middleware attached.
 pub fn build_router(state: AppState) -> Router {
     Router::new()
+        .merge(qbit_compat::qbit_v2_routes())
         .route("/", get(serve_html))
         .route("/style.css", get(serve_css))
         .route("/app.js", get(serve_js))

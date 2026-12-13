@@ -90,7 +90,7 @@ impl TorrentClientApp {
                     last_total,
                 ),
                 DetailTab::Files => self.draw_files_tab(ui, &context, selected_idx),
-                DetailTab::Peers => self.draw_peers_tab(ui, &context),
+                DetailTab::Peers => self.draw_peers_tab(ui, &context, selected_idx),
                 DetailTab::Pieces => self.draw_pieces_tab(ui, &context),
                 DetailTab::Trackers => self.draw_trackers_tab(ui, &context),
                 DetailTab::Logs => self.draw_logs_tab(ui),
@@ -557,7 +557,46 @@ impl TorrentClientApp {
     }
 
     /// Renders a list of all connected peer swarm members, showing their client identity, IP, port, rates, and progress.
-    pub fn draw_peers_tab(&self, ui: &mut egui::Ui, context: &std::sync::Mutex<TorrentContext>) {
+    pub fn draw_peers_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        context: &std::sync::Mutex<TorrentContext>,
+        selected_idx: usize,
+    ) {
+        ui.horizontal(|ui| {
+            ui.label("Add Peer (ip:port):");
+            ui.add_sized(
+                [180.0, 20.0],
+                egui::TextEdit::singleline(&mut self.new_peer_input)
+                    .hint_text("e.g. 203.0.113.5:51413"),
+            );
+            if ui.button("➕ Connect").clicked() {
+                let raw = self.new_peer_input.trim().to_string();
+                if let Ok(addr) = raw.parse::<std::net::SocketAddr>() {
+                    let info_hash = context
+                        .lock()
+                        .map(|c| c.info_hash.clone())
+                        .unwrap_or_default();
+                    if let Some(s) = self.sessions.get_mut(selected_idx) {
+                        let pd = bittorrent_rs::PeerDetails {
+                            ip: addr.ip().to_string(),
+                            port: addr.port(),
+                            peer_id: None,
+                            info_hash,
+                        };
+                        let _ = s.session.connect_and_download_peer(pd);
+                        self.messages
+                            .push(format!("[peers] Connecting to manual peer {}", addr));
+                        self.new_peer_input.clear();
+                    }
+                } else if !raw.is_empty() {
+                    self.messages
+                        .push(format!("[peers] Invalid ip:port '{}'", raw));
+                }
+            }
+        });
+        ui.separator();
+
         if let Ok(ctx) = context.lock() {
             let peers = torrent_client_shared::extract_peer_infos(&ctx);
             if peers.is_empty() {
@@ -776,26 +815,64 @@ impl TorrentClientApp {
         }
     }
 
-    /// Renders the configured announce URLs and tracker endpoints.
-    pub fn draw_trackers_tab(&self, ui: &mut egui::Ui, context: &std::sync::Mutex<TorrentContext>) {
+    /// Renders the configured announce URLs and tracker endpoints, with add/remove controls.
+    pub fn draw_trackers_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        context: &std::sync::Mutex<TorrentContext>,
+    ) {
+        ui.horizontal(|ui| {
+            ui.label("Add Tracker URL:");
+            ui.add_sized(
+                [300.0, 20.0],
+                egui::TextEdit::singleline(&mut self.new_tracker_input)
+                    .hint_text("udp://tracker.opentrackr.org:1337/announce"),
+            );
+            if ui.button("➕ Add").clicked() {
+                let url = self.new_tracker_input.trim().to_string();
+                if !url.is_empty()
+                    && let Ok(mut ctx) = context.lock()
+                {
+                    ctx.add_tracker_url(url.clone());
+                    self.messages
+                        .push(format!("[trackers] Added tracker {}", url));
+                    self.new_tracker_input.clear();
+                }
+            }
+        });
+        ui.separator();
+
+        let mut remove_idx: Option<usize> = None;
         if let Ok(ctx) = context.lock() {
             egui::Grid::new("trackers_grid")
-                .num_columns(2)
+                .num_columns(3)
                 .spacing([12.0, 6.0])
                 .striped(true)
                 .show(ui, |ui| {
                     ui.strong("Tracker URL");
                     ui.strong("Status");
+                    ui.strong("Action");
                     ui.end_row();
 
-                    for tracker_url in &ctx.tracker_urls {
+                    for (idx, tracker_url) in ctx.tracker_urls.iter().enumerate() {
                         ui.label(tracker_url);
                         ui.label("Announcing");
+                        if ui.small_button("🗑 Remove").clicked() {
+                            remove_idx = Some(idx);
+                        }
                         ui.end_row();
                     }
                 });
         } else {
             ui.label("Unable to lock session context.");
+        }
+        if let Some(idx) = remove_idx
+            && let Ok(mut ctx) = context.lock()
+            && idx < ctx.tracker_urls.len()
+        {
+            let removed = ctx.tracker_urls.remove(idx);
+            self.messages
+                .push(format!("[trackers] Removed tracker {}", removed));
         }
     }
 

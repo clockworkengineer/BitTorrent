@@ -83,6 +83,14 @@ pub struct AppSettings {
     pub turtle_download_kib: u64,
     #[serde(default = "default_turtle_up")]
     pub turtle_upload_kib: u64,
+    #[serde(default)]
+    pub bandwidth_schedule: torrent_client_shared::BandwidthSchedule,
+    #[serde(default)]
+    pub queue_policy: torrent_client_shared::QueuePolicy,
+    #[serde(default)]
+    pub seed_limit_policy: torrent_client_shared::SeedLimitPolicy,
+    #[serde(default)]
+    pub incomplete_dir: String,
 }
 
 fn default_turtle_down() -> u64 {
@@ -110,6 +118,10 @@ impl Default for AppSettings {
             turtle_mode: false,
             turtle_download_kib: 256,
             turtle_upload_kib: 128,
+            bandwidth_schedule: torrent_client_shared::BandwidthSchedule::default(),
+            queue_policy: torrent_client_shared::QueuePolicy::default(),
+            seed_limit_policy: torrent_client_shared::SeedLimitPolicy::default(),
+            incomplete_dir: String::new(),
         }
     }
 }
@@ -221,8 +233,24 @@ pub fn get_available_disk_space(path: &std::path::Path) -> Option<u64> {
 }
 
 #[cfg(not(windows))]
-pub fn get_available_disk_space(_path: &std::path::Path) -> Option<u64> {
-    None
+pub fn get_available_disk_space(path: &std::path::Path) -> Option<u64> {
+    let target = if path.exists() {
+        path
+    } else {
+        path.parent().filter(|p| p.exists()).unwrap_or(path)
+    };
+    let output = std::process::Command::new("df")
+        .arg("-Pk")
+        .arg(target)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let data_line = stdout.lines().nth(1)?;
+    let avail_kib: u64 = data_line.split_whitespace().nth(3)?.parse().ok()?;
+    Some(avail_kib.saturating_mul(1024))
 }
 
 /// Resolves a configured download directory into an absolute, user-writable path.
@@ -610,6 +638,8 @@ impl TorrentClientApp {
 
         let bitfield_hex_clone = bitfield_hex.clone();
         let settings_clone = self.settings.clone();
+        let global_dl = self.global_download_limiter.clone();
+        let global_ul = self.global_upload_limiter.clone();
         std::thread::spawn(move || {
             let torrent_path_buf = PathBuf::from(&torrent_path);
             let download_dir_buf = PathBuf::from(resolve_download_dir(&download_dir));
@@ -638,6 +668,8 @@ impl TorrentClientApp {
             config.listen_port = settings_clone.listen_port;
             config.dht_enabled = settings_clone.enable_dht;
             config.mse_enabled = settings_clone.enable_mse;
+            config.global_download_limiter = Some(global_dl);
+            config.global_upload_limiter = Some(global_ul);
             if bitfield_hex_clone.is_some() {
                 config.skip_hash_check = true;
             }

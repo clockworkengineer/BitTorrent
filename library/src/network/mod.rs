@@ -10,6 +10,9 @@ pub mod holepunch;
 #[cfg(feature = "std")]
 pub mod host;
 #[cfg(feature = "std")]
+pub mod interface_bind;
+pub mod ip_filter;
+#[cfg(feature = "std")]
 pub mod latency_profiler;
 #[cfg(all(feature = "std", feature = "lsd"))]
 pub mod lsd;
@@ -29,6 +32,9 @@ pub mod peer_message;
 #[cfg(feature = "std")]
 pub mod peer_network;
 pub mod pex;
+#[cfg(feature = "std")]
+pub mod proxy;
+pub mod rate_limiter;
 #[cfg(feature = "std")]
 pub mod tracker;
 #[cfg(feature = "utp")]

@@ -40,6 +40,15 @@ impl TorrentClientApp {
                     self.magnet_input_text.clear();
                 }
 
+                if ui
+                    .button(egui::RichText::new("🛠 Create").strong())
+                    .on_hover_text("Create a new BitTorrent v1, v2, or Hybrid .torrent file")
+                    .clicked()
+                {
+                    self.create_torrent_modal =
+                        Some(crate::ui::creator::CreateTorrentState::default());
+                }
+
                 ui.separator();
 
                 let has_paused = self.sessions.iter().any(|s| s.last_status == "Paused");

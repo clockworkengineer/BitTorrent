@@ -7,6 +7,9 @@
 //! viewing real-time download and upload progress, and displaying log output.
 
 mod app;
+#[allow(dead_code)]
+mod backend;
+mod single_instance;
 mod state;
 mod stream_server;
 pub mod theme;
@@ -21,6 +24,15 @@ fn main() {
     let mut args = env::args_os().skip(1);
     let initial_torrent_path = args.next().and_then(|arg| arg.into_string().ok());
     let initial_download_dir = args.next().and_then(|arg| arg.into_string().ok());
+
+    // Single-instance forwarding: if another GUI window is already running,
+    // forward the clicked magnet / .torrent URI to it and exit cleanly.
+    if let Some(ref uri) = initial_torrent_path
+        && single_instance::try_forward_to_existing(uri)
+    {
+        return;
+    }
+    let single_instance_guard = single_instance::start_listener();
 
     let (log_tx, log_rx) = std::sync::mpsc::channel::<String>();
     bittorrent_rs::util::set_log_sender(log_tx.clone());
@@ -63,6 +75,7 @@ fn main() {
         Box::new(move |cc| {
             theme::AppTheme::default().apply(&cc.egui_ctx);
             let mut app = TorrentClientApp::new(log_rx, log_tx);
+            app.single_instance_guard = single_instance_guard;
             app.apply_initial_launch_args(initial_torrent_path, initial_download_dir);
             Ok(Box::new(app))
         }),

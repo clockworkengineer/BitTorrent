@@ -595,15 +595,24 @@ impl MetadataRangeFetcher {
                 )));
             }
         } else if expected_info_hash.len() == 32 {
-            use sha2::Digest;
-            let mut hasher = sha2::Sha256::new();
-            hasher.update(&assembled);
-            let calculated = hasher.finalize().to_vec();
-            if calculated != expected_info_hash {
-                return Err(BitTorrentError::Parse(format!(
-                    "Metadata SHA-256 hash mismatch: expected {:?}, got {:?}",
-                    expected_info_hash, calculated
-                )));
+            #[cfg(feature = "v2")]
+            {
+                use sha2::Digest;
+                let mut hasher = sha2::Sha256::new();
+                hasher.update(&assembled);
+                let calculated = hasher.finalize().to_vec();
+                if calculated != expected_info_hash {
+                    return Err(BitTorrentError::Parse(format!(
+                        "Metadata SHA-256 hash mismatch: expected {:?}, got {:?}",
+                        expected_info_hash, calculated
+                    )));
+                }
+            }
+            #[cfg(not(feature = "v2"))]
+            {
+                return Err(BitTorrentError::Parse(
+                    "BitTorrent v2 SHA-256 metadata verification requires the `v2` feature".into(),
+                ));
             }
         } else {
             return Err(BitTorrentError::Parse(

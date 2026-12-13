@@ -175,6 +175,10 @@ pub struct TorrentContext {
     pub storage_manager: StorageManager,
     pub metadata_manager: MetadataManager,
     pub event_broadcaster: Option<crate::session::events::EventBroadcaster>,
+    /// Per-session download token-bucket rate limiter (`0` = unlimited).
+    pub download_limiter: Arc<crate::network::rate_limiter::RateLimiter>,
+    /// Per-session upload token-bucket rate limiter (`0` = unlimited).
+    pub upload_limiter: Arc<crate::network::rate_limiter::RateLimiter>,
 }
 
 struct TorrentContextParams {
@@ -415,6 +419,14 @@ impl TorrentContext {
             storage_manager,
             metadata_manager,
             event_broadcaster: None,
+            download_limiter: Arc::new(crate::network::rate_limiter::RateLimiter::with_clock(
+                params.config.max_download_bps,
+                params.config.clock.clone(),
+            )),
+            upload_limiter: Arc::new(crate::network::rate_limiter::RateLimiter::with_clock(
+                params.config.max_upload_bps,
+                params.config.clock.clone(),
+            )),
         }
     }
 
