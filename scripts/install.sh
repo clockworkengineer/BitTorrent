@@ -3,8 +3,8 @@
 # BitTorrent-rs Universal Cross-Platform Installer (Linux, macOS, Unix)
 # ==============================================================================
 # Usage:
-#   ./install.sh [OPTIONS]
-#   curl -fsSL https://raw.githubusercontent.com/clockworkengineer/BitTorrent/main/install.sh | sh
+#   ./scripts/install.sh [OPTIONS]
+#   curl -fsSL https://raw.githubusercontent.com/clockworkengineer/BitTorrent/main/scripts/install.sh | sh
 #
 # Options:
 #   --prefix=<PATH>     Custom install prefix (default: /usr/local or ~/.local)
@@ -161,6 +161,9 @@ printf "${COLOR_CYAN}==========================================================$
 
 SCRIPT_PATH="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo "")"
 SOURCE_ROOT="${SCRIPT_PATH}"
+if [ ! -f "${SOURCE_ROOT}/Cargo.toml" ] && [ -f "${SCRIPT_PATH}/../Cargo.toml" ]; then
+    SOURCE_ROOT="$(cd "${SCRIPT_PATH}/.." 2>/dev/null && pwd || echo "${SCRIPT_PATH}")"
+fi
 
 # Check for pre-built binaries in script directory or target/release
 locate_binary() {

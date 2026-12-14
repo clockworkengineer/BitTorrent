@@ -10,9 +10,9 @@ The project provides native packaging, automated installers, and protocol handle
 
 | Operating System | Distribution Format | Primary Artifacts | Installation Tool |
 | :--- | :--- | :--- | :--- |
-| **Windows** (x86_64, ARM64) | Setup Wizard, Portable ZIP, PowerShell Installer | `BitTorrent-Setup-v<ver>.exe`<br>`BitTorrent-v<ver>-windows-x86_64-portable.zip` | [`install.ps1`](file:///c:/Projects/BitTorrent/install.ps1)<br>Inno Setup Wizard |
-| **Linux & Unix** (x86_64, aarch64) | Debian Package, Systemd Service, Portable Tarball | `bittorrent_<ver>_<arch>.deb`<br>`BitTorrent-v<ver>-linux-<arch>-portable.tar.gz` | [`install.sh`](file:///c:/Projects/BitTorrent/install.sh)<br>`dpkg -i` |
-| **macOS** (Apple Silicon, Intel) | Application Bundle, Disk Image, Launchd Agent | `BitTorrent.app`<br>`BitTorrent-v<ver>-macos-<arch>.dmg`<br>`BitTorrent-v<ver>-macos-<arch>-portable.tar.gz` | [`install.sh`](file:///c:/Projects/BitTorrent/install.sh)<br>Drag & Drop DMG |
+| **Windows** (x86_64, ARM64) | Setup Wizard, Portable ZIP, PowerShell Installer | `BitTorrent-Setup-v<ver>.exe`<br>`BitTorrent-v<ver>-windows-x86_64-portable.zip` | [`scripts/install.ps1`](file:///c:/Projects/BitTorrent/scripts/install.ps1)<br>Inno Setup Wizard |
+| **Linux & Unix** (x86_64, aarch64) | Debian Package, Systemd Service, Portable Tarball | `bittorrent_<ver>_<arch>.deb`<br>`BitTorrent-v<ver>-linux-<arch>-portable.tar.gz` | [`scripts/install.sh`](file:///c:/Projects/BitTorrent/scripts/install.sh)<br>`dpkg -i` |
+| **macOS** (Apple Silicon, Intel) | Application Bundle, Disk Image, Launchd Agent | `BitTorrent.app`<br>`BitTorrent-v<ver>-macos-<arch>.dmg`<br>`BitTorrent-v<ver>-macos-<arch>-portable.tar.gz` | [`scripts/install.sh`](file:///c:/Projects/BitTorrent/scripts/install.sh)<br>Drag & Drop DMG |
 
 ### Distributed Binaries
 
@@ -29,22 +29,22 @@ All packaging workflows distribute the complete 5-binary suite:
 
 For fast local deployment and headless environments, single-command scripted installers are provided at the root of the repository.
 
-### 2.1 Linux, macOS & Unix (`install.sh`)
+### 2.1 Linux, macOS & Unix (`scripts/install.sh`)
 
 The POSIX-compliant shell installer detects the underlying platform (`Linux`, `Darwin`, `FreeBSD`, `OpenBSD`), installs binaries, configures application launchers, and sets up service units:
 
 ```bash
 # Standard local user installation (installs to ~/.local/bin)
-./install.sh
+./scripts/install.sh
 
 # System-wide installation (requires sudo, installs to /usr/local/bin)
-sudo ./install.sh --prefix=/usr/local
+sudo ./scripts/install.sh --prefix=/usr/local
 
 # Headless server installation (installs CLI, daemon, WebUI, and enables systemd service)
-./install.sh --daemon-only --systemd
+./scripts/install.sh --daemon-only --systemd
 
 # Uninstallation (cleans binaries, icons, desktop entries, and systemd units)
-./install.sh --uninstall
+./scripts/install.sh --uninstall
 ```
 
 #### Installer Features on Linux
@@ -61,22 +61,22 @@ sudo ./install.sh --prefix=/usr/local
 
 ---
 
-### 2.2 Windows (`install.ps1`)
+### 2.2 Windows (`scripts/install.ps1`)
 
 The native Windows PowerShell installer installs the full suite without requiring administrative rights or third-party installer runtimes:
 
 ```powershell
 # Standard user installation (installs to %LOCALAPPDATA%\Programs\BitTorrent)
-powershell -ExecutionPolicy Bypass -File .\install.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
 
 # Custom installation path with desktop shortcut
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -InstallDir "C:\Tools\BitTorrent" -DesktopShortcut
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -InstallDir "C:\Tools\BitTorrent" -DesktopShortcut
 
 # Headless daemon / CLI only
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -DaemonOnly
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -DaemonOnly
 
 # Complete uninstallation (removes files, shortcuts, registry keys, and PATH entry)
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Uninstall
 ```
 
 #### Installer Features on Windows

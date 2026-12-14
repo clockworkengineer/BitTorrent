@@ -24,11 +24,11 @@
 .PARAMETER Uninstall
     Remove all installed binaries, shortcuts, registry associations, and PATH entries.
 .EXAMPLE
-    .\install.ps1
+    .\scripts\install.ps1
 .EXAMPLE
-    .\install.ps1 -DesktopShortcut -RegisterProtocols
+    .\scripts\install.ps1 -DesktopShortcut -RegisterProtocols
 .EXAMPLE
-    .\install.ps1 -Uninstall
+    .\scripts\install.ps1 -Uninstall
 #>
 
 [CmdletBinding(DefaultParameterSetName = "Install")]
@@ -178,13 +178,18 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $ScriptDir) {
     $ScriptDir = (Get-Location).Path
 }
+$SourceRoot = $ScriptDir
+if (-not (Test-Path "$SourceRoot\Cargo.toml") -and (Test-Path (Join-Path (Split-Path -Parent $ScriptDir) "Cargo.toml"))) {
+    $SourceRoot = Split-Path -Parent $ScriptDir
+}
 
 function Find-Binary {
     param([string]$Name)
     $candidates = @(
         "$ScriptDir\bin\$Name.exe",
         "$ScriptDir\$Name.exe",
-        "$ScriptDir\target\release\$Name.exe"
+        "$SourceRoot\bin\$Name.exe",
+        "$SourceRoot\target\release\$Name.exe"
     )
     foreach ($cand in $candidates) {
         if (Test-Path $cand) {
@@ -198,9 +203,9 @@ function Find-Binary {
 $GuiBinary = Find-Binary "torrent_client"
 $DaemonBinary = Find-Binary "bt_daemon"
 
-if (-not $DaemonBinary -and (Test-Path "$ScriptDir\Cargo.toml") -and -not $SkipBuild) {
+if (-not $DaemonBinary -and (Test-Path "$SourceRoot\Cargo.toml") -and -not $SkipBuild) {
     Write-Info "Pre-compiled binaries not found. Building release binaries with cargo..."
-    Push-Location $ScriptDir
+    Push-Location $SourceRoot
     try {
         cargo build --release -p bt_daemon -p sync_hub
         if (-not $DaemonOnly) {
@@ -237,10 +242,10 @@ foreach ($b in $AllBins) {
 
 # Copy Assets & Documentation
 $AssetsToCopy = @(
-    @{ Src = "$ScriptDir\assets\icon.ico"; Dest = "$InstallDir\icon.ico" },
-    @{ Src = "$ScriptDir\assets\icon.png"; Dest = "$InstallDir\icon.png" },
-    @{ Src = "$ScriptDir\README.md";      Dest = "$InstallDir\README.md" },
-    @{ Src = "$ScriptDir\LICENSE-MIT";   Dest = "$InstallDir\LICENSE-MIT" }
+    @{ Src = "$SourceRoot\assets\icon.ico"; Dest = "$InstallDir\icon.ico" },
+    @{ Src = "$SourceRoot\assets\icon.png"; Dest = "$InstallDir\icon.png" },
+    @{ Src = "$SourceRoot\README.md";      Dest = "$InstallDir\README.md" },
+    @{ Src = "$SourceRoot\LICENSE-MIT";   Dest = "$InstallDir\LICENSE-MIT" }
 )
 
 foreach ($asset in $AssetsToCopy) {
@@ -376,5 +381,5 @@ foreach ($b in $AllBins) {
 }
 
 Write-Host "`nTo uninstall in the future, run:" -ForegroundColor DarkGray
-Write-Host "  powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall" -ForegroundColor DarkGray
+Write-Host "  powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Uninstall" -ForegroundColor DarkGray
 Write-Host "  or: powershell -File `"$InstallDir\uninstall.ps1`"`n" -ForegroundColor DarkGray

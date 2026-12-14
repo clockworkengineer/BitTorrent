@@ -82,7 +82,7 @@ done
 
 cp "${ROOT_DIR}/README.md" "${STAGE_DIR}/"
 cp "${ROOT_DIR}/LICENSE-MIT" "${STAGE_DIR}/"
-cp "${ROOT_DIR}/install.sh" "${STAGE_DIR}/"
+cp "${ROOT_DIR}/scripts/install.sh" "${STAGE_DIR}/"
 chmod +x "${STAGE_DIR}/install.sh"
 
 TAR_PATH="${DIST_DIR}/BitTorrent-v${VERSION}-macos-${ARCH}-portable.tar.gz"

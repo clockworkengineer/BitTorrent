@@ -53,7 +53,7 @@ cp "${ROOT_DIR}/assets/icon.png" "${STAGE_DIR}/share/icons/hicolor/512x512/apps/
 cp "${ROOT_DIR}/README.md" "${STAGE_DIR}/"
 cp "${ROOT_DIR}/LICENSE-MIT" "${STAGE_DIR}/"
 cp "${ROOT_DIR}/LICENSE-APACHE" "${STAGE_DIR}/"
-cp "${ROOT_DIR}/install.sh" "${STAGE_DIR}/"
+cp "${ROOT_DIR}/scripts/install.sh" "${STAGE_DIR}/"
 chmod +x "${STAGE_DIR}/install.sh"
 
 # 3. Create portable tar.gz archive
