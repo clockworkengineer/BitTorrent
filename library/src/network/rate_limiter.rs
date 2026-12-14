@@ -120,11 +120,19 @@ impl RateLimiter {
             let elapsed_us = now.saturating_sub(prev);
             let added = rate.saturating_mul(elapsed_us);
             let cap = Self::burst_capacity_micro(rate, self.burst_ms.load(Ordering::Relaxed));
-            let _ = self
-                .micro_tokens
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
-                    Some(cur.saturating_add(added).min(cap))
-                });
+            let mut cur = self.micro_tokens.load(Ordering::Acquire);
+            loop {
+                let next = cur.saturating_add(added).min(cap);
+                match self.micro_tokens.compare_exchange_weak(
+                    cur,
+                    next,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => break,
+                    Err(actual) => cur = actual,
+                }
+            }
         }
     }
 
@@ -138,15 +146,21 @@ impl RateLimiter {
         }
         self.refill(rate);
         let needed = bytes.saturating_mul(MICROS_PER_SEC);
-        self.micro_tokens
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
-                if cur >= needed {
-                    Some(cur - needed)
-                } else {
-                    None
-                }
-            })
-            .is_ok()
+        let mut cur = self.micro_tokens.load(Ordering::Acquire);
+        loop {
+            if cur < needed {
+                return false;
+            }
+            match self.micro_tokens.compare_exchange_weak(
+                cur,
+                cur - needed,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(actual) => cur = actual,
+            }
+        }
     }
 
     /// Consumes `bytes` if available, or returns the estimated [`Duration`] to wait
@@ -158,26 +172,25 @@ impl RateLimiter {
         }
         self.refill(rate);
         let needed = bytes.saturating_mul(MICROS_PER_SEC);
-        let mut deficit_micro = 0u64;
-        let ok = self
-            .micro_tokens
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
-                if cur >= needed {
-                    Some(cur - needed)
-                } else {
-                    deficit_micro = needed - cur;
-                    None
-                }
-            })
-            .is_ok();
+        let mut cur = self.micro_tokens.load(Ordering::Acquire);
+        let deficit_micro = loop {
+            if cur < needed {
+                break needed - cur;
+            }
+            match self.micro_tokens.compare_exchange_weak(
+                cur,
+                cur - needed,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Duration::ZERO,
+                Err(actual) => cur = actual,
+            }
+        };
 
-        if ok {
-            Duration::ZERO
-        } else {
-            // deficit_micro / rate = wait_us (rounded up, capped at 1s per step so live limit updates take effect quickly)
-            let wait_us = (deficit_micro.saturating_add(rate - 1) / rate).clamp(1_000, 1_000_000);
-            Duration::from_micros(wait_us)
-        }
+        // deficit_micro / rate = wait_us (rounded up, capped at 1s per step so live limit updates take effect quickly)
+        let wait_us = (deficit_micro.saturating_add(rate - 1) / rate).clamp(1_000, 1_000_000);
+        Duration::from_micros(wait_us)
     }
 
     /// Blocks the current thread until `bytes` can be consumed (or until `max_wait` elapses).
