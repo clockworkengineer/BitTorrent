@@ -1053,6 +1053,10 @@ impl Peer {
                         hashes,
                     );
                 }
+                #[cfg(not(feature = "v2"))]
+                {
+                    let _ = (pieces_root, base_layer, index, length, proof_layers, hashes);
+                }
             }
             PeerMessage::HashReject { .. } => {
                 #[cfg(feature = "v2")]

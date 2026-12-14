@@ -488,6 +488,7 @@ impl TorrentSession {
 
         let context = self.context.lock_safe();
         let config = context.config.clone();
+        #[allow(unused_variables)]
         let info_hash = context.info_hash.clone();
         drop(context);
 

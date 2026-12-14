@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::io::{Read, Write};
 #[cfg(feature = "std")]
 use std::net::TcpStream;
-#[cfg(feature = "std")]
+#[cfg(all(feature = "std", feature = "mse"))]
 use std::sync::Mutex;
 
 /// An `AsyncSocket` decorator that transparently encrypts outgoing bytes and decrypts incoming bytes using RC4 (MSE/PE).

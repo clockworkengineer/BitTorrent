@@ -154,6 +154,7 @@ pub async fn perform_handshake(
         pg.connection_type = ConnectionType::WebRtc;
     }
 
+    #[cfg_attr(not(feature = "mse"), allow(unused_mut))]
     let mut net = {
         let mut pg = peer.lock_safe();
         let (num_pieces, bitfield_len) = {

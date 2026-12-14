@@ -5,9 +5,12 @@
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
+#[cfg(feature = "v2")]
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+#[cfg(feature = "v2")]
 use std::collections::HashMap;
+#[cfg(feature = "v2")]
 use std::sync::Mutex;
 use std::time::Instant;
 

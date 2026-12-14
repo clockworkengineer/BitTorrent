@@ -561,6 +561,10 @@ fn execute_verification_job(job: &PieceVerificationJob) -> PieceVerificationResu
                             lh.copy_from_slice(&leaf);
                             leaves.push(lh);
                         }
+                        #[cfg(not(feature = "v2"))]
+                        {
+                            let _ = leaves;
+                        }
                     }
                     read_offset += to_read as u64;
                     remaining -= to_read;
