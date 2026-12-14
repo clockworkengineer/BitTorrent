@@ -53,8 +53,10 @@ All 49 regression and hardening tests in [`library/tests/security_vulnerability_
 
 ### 3.1 `bt_webui` Gateway
 - **Default Loopback Binding**: Binds to `127.0.0.1:8080` unless `--host` / `-H` is explicitly supplied.
-- **Default Bearer Authentication**: Generates a cryptographically random 64-hex-character Bearer token at startup (printed to stdout) unless overridden via `BT_WEBUI_TOKEN`, `--auth-token <token>`, or explicitly disabled with `--no-auth`. Token verification uses constant-time comparison (`constant_time_eq`) and accepts `Authorization: Bearer <token>` or `?token=<token>` (for SSE/media endpoints).
-- **DNS Rebinding, CSRF & Clickjacking Guards**: Middleware validates `Host` and `Origin` headers against loopback/expected origins, attaches `X-Frame-Options: DENY`, and validates hex-encoded `info_hash` route parameters (40 or 64 hex characters).
+- **Default Bearer & `SameSite=Strict` Cookie Authentication**: Generates a cryptographically random 64-hex-character token at startup (printed to stdout) unless overridden via `BT_WEBUI_TOKEN`, `--auth-token <token>`, or explicitly disabled with `--no-auth`. `GET /` sets `Set-Cookie: bt_webui_token=<token>; HttpOnly; SameSite=Strict; Path=/` with `Cache-Control: no-store` for seamless local browser sessions. Token verification uses constant-time comparison (`constant_time_eq`) across `Authorization: Bearer <token>`, `?token=<token>`, and the `bt_webui_token` cookie.
+- **Upload Validation (`POST /api/torrents/upload`)**: Caps uploaded `.torrent` payloads at 10 MiB and sanitizes filenames (`file_name()` + ASCII allowlist + `.torrent` suffix) before writing to an isolated temp upload directory.
+- **DNS Rebinding, CSRF & Clickjacking Guards**: Middleware validates `Host` and `Origin` headers against loopback/expected origins, attaches `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`, and validates hex-encoded `info_hash` route parameters (40 or 64 hex characters).
+- **Privacy & Egress Hardening (v0.4.0)**: See [`PRIVACY-AND-NETWORKING.md`](PRIVACY-AND-NETWORKING.md) for `IpFilter` blocklists, VPN Kill-Switch (`BoundSocketFactory`), SOCKS5/HTTP proxy (`ProxySocketFactory`), `EncryptionMode::Required`, and shell-free post-download hooks (`hooks.rs`).
 
 ### 3.2 `bt_daemon` IPC & Streaming
 - **Windows Named Pipes**: Created with `PIPE_REJECT_REMOTE_CLIENTS` and an owner-only SDDL DACL (`D:P(A;;GA;;;OW)(A;;GA;;;SY)`), blocking remote network clients and other local Windows accounts.

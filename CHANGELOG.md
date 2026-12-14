@@ -21,7 +21,7 @@ All notable changes to this project will be documented in this file.
 - **Embedded `#![no_std]` & Attributes Architecture**:
   - Unlocked `#![no_std]` `embedded = ["utp", "mse", "v2"]` feature profile with `MonotonicClock`, `EntropySource`, `const SpinLock`, `CancellationToken`, supervised peer workers (`catch_unwind`), `VirtualSwarm`, `#![no_std]` `parse_peer_client`, and `bt_daemon --allowed-root` confinement.
 - **Examples & Scripts Organization**:
-  - Added 5 new self-contained runnable showcase examples (`privacy_security_example`, `v2_merkle_upgrade_example`, `super_seeding_events_example`, `webtorrent_virtual_swarm_example`, `utp_transport_example`), bringing the workspace to 13 examples, and moved `install.ps1` / `install.sh` into `scripts/`.
+  - Added 5 new self-contained runnable showcase examples (`privacy_security_example`, `v2_merkle_upgrade_example`, `super_seeding_events_example`, `webtorrent_virtual_swarm_example`, `utp_transport_example`), bringing the workspace to 13 examples, moved `install.ps1` / `install.sh` into `scripts/`, and added one-step Web UI launchers (`scripts/run_webui.bat`, `scripts/run_webui.sh`), `HttpOnly; SameSite=Strict` WebUI cookie auth, and **Upload Torrent File** (`POST /api/torrents/upload`).
 
 ### Performance
 - **Size & Speed Refactor**: Hybrid release profile (`opt-level = "z"` workspace + `opt-level = 3` on `bittorrent-rs`) reduced total 5-binary release size by 17% (Windows installer down from 7.15 MB → 6.72 MB), plus LRU file-handle cache & `O(log F)` lookup in `DiskBlockStorage`, `BTreeMap::range` lock-free flushes in `CachedBlockStorage`, and stack wire encoding (`PeerMessage::encode_to_stack`).

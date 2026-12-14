@@ -95,7 +95,7 @@ Watch audio/video files before the download finishes:
 
 ```bash
 # Launch with default download directory
-bt_daemon --dir /path/to/downloads
+bt_daemon --stream-port 8081 --allowed-root /path/to/downloads
 ```
 
 ### systemd Service Installation (Linux)

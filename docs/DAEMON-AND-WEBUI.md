@@ -39,7 +39,7 @@ This document describes how to deploy, configure, and operate **`bt_daemon`** (t
 ### 2.1 Starting the Daemon
 ```bash
 # Launch with default download directory
-bt_daemon --dir /var/lib/bittorrent/downloads
+bt_daemon --stream-port 8081 --allowed-root /var/lib/bittorrent/downloads
 ```
 
 ### Command-Line Arguments
@@ -64,7 +64,7 @@ After=network.target
 Type=simple
 User=bittorrent
 Group=bittorrent
-ExecStart=/usr/local/bin/bt_daemon --dir /var/torrents/downloads --data-dir /var/torrents/data
+ExecStart=/usr/local/bin/bt_daemon --stream-port 8081 --allowed-root /var/torrents/downloads
 Restart=on-failure
 RestartSec=5s
 LimitNOFILE=65536
@@ -153,6 +153,8 @@ For the full threat model and CVE mitigation matrix, see [`SECURITY-ARCHITECTURE
 - **Real-Time Swarm & Piece Visualizer**: Dynamic grid canvas color-coding pieces in emerald green (verified local), sky blue (swarm availability), or slate grey (missing).
 - **Client Identification**: Displays parsed client badges (`qBittorrent`, `Transmission`, `Deluge`, `WebTorrent`).
 - **HTML5 In-Browser Video Player**: Interactive video modal allowing users to stream downloading video files before download finishes.
+- **Upload Torrent File (`POST /api/torrents/upload`)**: Browser dashboard includes an **Upload Torrent File** button that encodes local `.torrent` files (up to 10 MiB, sanitized filename saved to temp uploads dir) and dispatches them directly to `bt_daemon`.
+- **Seamless Browser Session Auth**: `GET /` automatically sets `Set-Cookie: bt_webui_token=<token>; HttpOnly; SameSite=Strict; Path=/` alongside `Cache-Control: no-store`, authenticating `/api/ws`, `/api/torrents/*`, and `/api/stream/*` automatically in browsers while still rejecting unauthenticated API calls with `401 Unauthorized`.
 - **Filesystem Confinement (`--allowed-root`)**: `bt_daemon --allowed-root <DIR>` strictly confines all added `.torrent` file reads and download directory writes to the configured root, blocking path traversal and symlink escapes.
 - **Global Rate Limits**: `Engine::set_global_rate_limits(down_bps, up_bps)` enforces shared token-bucket limits across all daemon sessions.
 - **qBittorrent Web API v2 Compatibility (`/api/v2/*`)**: `bt_webui` mounts a drop-in qBittorrent v2 API shim (`qbit_compat.rs`) supporting Sonarr, Radarr, Lidarr, Prowlarr, Autobrr, and mobile remote apps (see [`AUTOMATION-AND-INTEGRATIONS.md`](AUTOMATION-AND-INTEGRATIONS.md)).

@@ -81,11 +81,22 @@ cargo run -p torrent_client --release -- [torrent-file] [download-dir]
 
 ### 3. Run the Headless Daemon & Web UI
 
+**One-step launcher** (starts `bt_daemon` + `bt_webui` and opens `http://127.0.0.1:8080`):
+```cmd
+:: Windows
+scripts\run_webui.bat
+```
 ```bash
-# Terminal 1: Start the server daemon (runs IPC on port/socket, stream server on :8081)
-cargo run -p bt_daemon --release -- --dir ./downloads
+# Linux / macOS / Unix
+./scripts/run_webui.sh
+```
 
-# Terminal 2: Start the Web UI gateway (serves dashboard on http://localhost:8080)
+Or run each binary manually:
+```bash
+# Terminal 1: Start the server daemon (IPC socket/pipe + stream server on :8081)
+cargo run -p bt_daemon --release -- --stream-port 8081
+
+# Terminal 2: Start the Web UI gateway (serves dashboard on http://127.0.0.1:8080)
 cargo run -p bt_webui --release -- --port 8080
 ```
 
@@ -112,7 +123,7 @@ cargo run -p bt_daemon --bin bt-cli -- upgrade input.torrent ./downloads --forma
 - `library/` — Core BitTorrent protocol library crate (optionally `#![no_std]`).
 - `clients/` — Workspace client applications (`torrent_client`, `bt_daemon`, `bt_webui`, `sync_hub`, `torrent_client_shared`).
 - `examples/` — 13 demonstration programs showcasing library APIs (see [`examples/README.md`](examples/README.md)).
-- `scripts/` — Cross-platform installer scripts (`install.ps1` for Windows, `install.sh` for Linux/macOS/Unix).
+- `scripts/` — Cross-platform Web UI launchers (`run_webui.bat`, `run_webui.sh`) and installers (`install.ps1`, `install.sh`) — see [`scripts/README.md`](scripts/README.md).
 - `packaging/` — Windows Inno Setup installer script and packaging automation tools.
 - `docs/` — Architecture, API reference, BEP compliance matrix, user guides, and protocol specifications.
 
