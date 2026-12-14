@@ -5,3 +5,6 @@ edition = "2024"
 
 [dependencies]
 bittorrent-rs = { path = "../../library" }
+
+[lints]
+workspace = true

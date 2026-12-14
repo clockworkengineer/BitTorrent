@@ -6,3 +6,6 @@ edition = "2024"
 [dependencies]
 bittorrent-rs = { path = "../../library", features = ["v2"] }
 urlencoding = "2.1"
+
+[lints]
+workspace = true

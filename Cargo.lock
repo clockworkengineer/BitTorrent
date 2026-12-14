@@ -2432,6 +2432,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "privacy_security_example"
+version = "0.4.0"
+dependencies = [
+ "bittorrent-rs",
+]
+
+[[package]]
 name = "proc-macro-crate"
 version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2981,6 +2988,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
+name = "super_seeding_events_example"
+version = "0.4.0"
+dependencies = [
+ "bittorrent-rs",
+]
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3403,6 +3417,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
+name = "utp_transport_example"
+version = "0.4.0"
+dependencies = [
+ "bittorrent-rs",
+]
+
+[[package]]
+name = "v2_merkle_upgrade_example"
+version = "0.4.0"
+dependencies = [
+ "bittorrent-rs",
+]
+
+[[package]]
 name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3691,6 +3719,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
+]
+
+[[package]]
+name = "webtorrent_virtual_swarm_example"
+version = "0.4.0"
+dependencies = [
+ "bittorrent-rs",
+ "futures",
 ]
 
 [[package]]
