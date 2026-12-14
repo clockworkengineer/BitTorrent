@@ -1,3 +1,5 @@
+//! Build script embedding the Windows application icon and version metadata into `torrent_client.exe`.
+
 #[cfg(windows)]
 fn main() {
     let mut res = winres::WindowsResource::new();

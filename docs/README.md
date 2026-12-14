@@ -8,7 +8,9 @@ This directory contains the comprehensive architectural specifications, public A
 
 - [`BEP-COMPLIANCE.md`](BEP-COMPLIANCE.md) — **BEP Compliance & Standards Matrix**: Authoritative breakdown of all 24 supported BitTorrent specifications.
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — **System Architecture**: High-level subsystems, concurrency model, data flows, and IPC topology.
-- [`SECURITY-ARCHITECTURE.md`](SECURITY-ARCHITECTURE.md) — **Security Architecture & Hardening**: Threat model, 35-test CVE mitigation matrix, IPC/WebUI isolation, and `#![deny(unsafe_code)]` policy.
+- [`SECURITY-ARCHITECTURE.md`](SECURITY-ARCHITECTURE.md) — **Security Architecture & Hardening**: Threat model, 49-test CVE mitigation matrix, IPC/WebUI isolation, and `#![deny(unsafe_code)]` policy.
+- [`PRIVACY-AND-NETWORKING.md`](PRIVACY-AND-NETWORKING.md) — **Privacy & Networking**: `IpFilter`, VPN Kill-Switch, SOCKS5/HTTP proxy, `EncryptionMode`, and `RateLimiter` / `BandwidthSchedule`.
+- [`AUTOMATION-AND-INTEGRATIONS.md`](AUTOMATION-AND-INTEGRATIONS.md) — **Automation & Integrations**: Queue/ratio limits, Categories/Tags, Watch Folders, Hooks, RSS, Torznab search, and qBittorrent API v2 shim.
 - [`API-REFERENCE.md`](API-REFERENCE.md) — **Public API Reference**: `TorrentSession`, `TorrentSessionBuilder`, `SessionConfig`, and core types.
 - [`ROADMAP.md`](ROADMAP.md) — **Chronological Roadmap**: Detailed milestones and achievement log across all 44 implementation phases.
 
@@ -43,3 +45,4 @@ This directory contains the comprehensive architectural specifications, public A
 - [`PORTABILITY.md`](PORTABILITY.md) — **Portability & `#![no_std]`**: Bare-metal compilation, hardware I/O traits, and port-free mock testing.
 - [`UI-LAYOUT.md`](UI-LAYOUT.md) — **GUI Layout Notes**: Layout tokens, color themes, and egui component patterns.
 - [`USE-CASES.md`](USE-CASES.md) — **Architecture Use Cases**: Server distributions, edge mesh, and private sync topologies.
+- [`../examples/README.md`](../examples/README.md) — **Examples Catalog**: All 13 runnable library showcase programs.

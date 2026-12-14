@@ -25,8 +25,10 @@ An enterprise-grade, `#![no_std]`-capable BitTorrent client, daemon, Web UI, and
 - **Dynamic WebSeed Failover (BEP 17 / BEP 19 / BEP 38)**: Multi-mirror HTTP/HTTPS downloads with smoothed latency scoring, circuit-breaker backoff cooldowns, and automatic canary probing.
 - **NAT & Firewall Traversal**: Dual-mode UPnP (SSDP/IGD SOAP) and NAT-PMP (RFC 6886) port mapping, alongside BEP 55 `ut_holepunch` peer rendezvous traversal.
 - **Decentralized Discovery**: Kademlia DHT (BEP 5, BEP 32 IPv6, BEP 51 scrape), Local Service Discovery (LSD — BEP 14), and dual-stack Peer Exchange (PEX — BEP 11) with IPv6 support.
-- **Privacy & Traffic Obfuscation**: Message Stream Encryption (MSE / PE) via Diffie-Hellman + RC4 ciphers, and strict Private Torrent enforcement (BEP 27).
-- **Security Hardening & Isolation**: `#![deny(unsafe_code)]` core library, 35-test CVE/vulnerability regression suite, symlink-confined storage, SSRF egress filtering, DHT rate limiting, swarm IP auto-banning, owner-only IPC sockets/Windows SDDL named pipes, and default Bearer token auth with DNS-rebinding/CSRF guards on `bt_webui`.
+- **Privacy, Proxy & Network Hardening**: Message Stream Encryption (`EncryptionMode`: Disabled/Preferred/Required), `IpFilter` (`O(log N)` PeerGuardian `.p2p` / eMule `.dat` / CIDR IPv4/IPv6 blocklists), pure-Rust SOCKS5 (RFC 1928/1929) & HTTP `CONNECT` proxy (`ProxySocketFactory`), VPN Kill-Switch interface binding (`BoundSocketFactory`), `anonymous_mode`, and strict Private Torrent enforcement (BEP 27).
+- **Bandwidth Throttling, Queueing & Automation**: Lock-free token-bucket `RateLimiter` (global + per-session + live Turtle Mode), recurring `BandwidthSchedule`, active `QueuePolicy` & `SeedLimitPolicy` (share-ratio / seed-time limits), incomplete-dir atomic moves, Categories/Tags, Watch Folders, shell-free post-download hooks, RSS 2.0/Atom auto-downloader, and Torznab/Jackett/Prowlarr search.
+- **Arr-Stack & Remote Ecosystem**: Built-in **qBittorrent Web API v2 compatibility shim** (`/api/v2/*`) on `bt_webui` for drop-in Sonarr/Radarr/Prowlarr/mobile remote compatibility, plus `RemoteDaemonBackend` thin-client support and SRT→WebVTT sibling subtitle auto-discovery.
+- **Security Hardening & Isolation**: `#![deny(unsafe_code)]` core library, 49-test CVE/vulnerability regression suite, symlink-confined storage, `--allowed-root` daemon confinement, SSRF egress filtering, DHT rate limiting & BEP 42 node IDs, swarm IP auto-banning, owner-only IPC sockets/Windows SDDL named pipes, and default Bearer token auth with DNS-rebinding/CSRF guards on `bt_webui`.
 - **Bare-Metal Portability**: Core protocol logic, Bencode parsing, and message framing compile cleanly under `#![no_std]` targets using hardware-agnostic `AsyncSocket` and `BlockStorage` abstractions.
 
 ---
@@ -109,7 +111,8 @@ cargo run -p bt_daemon --bin bt-cli -- upgrade input.torrent ./downloads --forma
 
 - `library/` — Core BitTorrent protocol library crate (optionally `#![no_std]`).
 - `clients/` — Workspace client applications (`torrent_client`, `bt_daemon`, `bt_webui`, `sync_hub`, `torrent_client_shared`).
-- `examples/` — 8 demonstration programs showcasing library APIs (sessions, creator, streaming, fast-resume, selective download, port mapping).
+- `examples/` — 13 demonstration programs showcasing library APIs (see [`examples/README.md`](examples/README.md)).
+- `scripts/` — Cross-platform installer scripts (`install.ps1` for Windows, `install.sh` for Linux/macOS/Unix).
 - `packaging/` — Windows Inno Setup installer script and packaging automation tools.
 - `docs/` — Architecture, API reference, BEP compliance matrix, user guides, and protocol specifications.
 
@@ -121,7 +124,10 @@ cargo run -p bt_daemon --bin bt-cli -- upgrade input.torrent ./downloads --forma
 | :--- | :--- |
 | [`docs/BEP-COMPLIANCE.md`](docs/BEP-COMPLIANCE.md) | **BEP Compliance Matrix**: Full breakdown of all 24 supported BitTorrent specifications. |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | **System Architecture**: High-level subsystems, concurrency model, data flow, and IPC layout. |
-| [`docs/SECURITY-ARCHITECTURE.md`](docs/SECURITY-ARCHITECTURE.md) | **Security Architecture**: Threat model, CVE mitigation matrix, IPC/WebUI isolation, and unsafe-code policy. |
+| [`docs/SECURITY-ARCHITECTURE.md`](docs/SECURITY-ARCHITECTURE.md) | **Security Architecture**: Threat model, 49-test CVE mitigation matrix, IPC/WebUI isolation, and unsafe-code policy. |
+| [`docs/PRIVACY-AND-NETWORKING.md`](docs/PRIVACY-AND-NETWORKING.md) | **Privacy & Networking**: `IpFilter`, VPN Kill-Switch, SOCKS5/HTTP proxy, `EncryptionMode`, and `RateLimiter` / `BandwidthSchedule`. |
+| [`docs/AUTOMATION-AND-INTEGRATIONS.md`](docs/AUTOMATION-AND-INTEGRATIONS.md) | **Automation & Integrations**: Queue/ratio limits, Categories/Tags, Watch Folders, Hooks, RSS, Torznab search, and qBittorrent API v2 shim. |
+| [`examples/README.md`](examples/README.md) | **Examples Catalog**: All 13 runnable library showcase examples. |
 | [`docs/API-REFERENCE.md`](docs/API-REFERENCE.md) | **Public API Reference**: `TorrentSession`, builder patterns, configuration, and data structures. |
 | [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) | **End-User Guide**: Instructions for GUI client, daemon, Web UI, and settings. |
 | [`docs/CLI-REFERENCE.md`](docs/CLI-REFERENCE.md) | **CLI Reference**: Complete manual for the `bt-cli` command-line tool. |

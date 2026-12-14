@@ -1,3 +1,6 @@
+//! Networking, peer wire protocol, decentralized discovery (DHT, PEX, LSD),
+//! uTP, MSE/PE encryption, rate limiting, proxies, IP filtering, and WebRTC transport.
+
 #[cfg(feature = "std")]
 pub mod announcer;
 #[cfg(feature = "std")]

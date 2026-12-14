@@ -1,3 +1,6 @@
+//! Core BitTorrent domain models, metainfo parsing, Merkle trees, piece selection,
+//! and torrent context state machines.
+
 pub mod constants;
 pub mod magnet;
 #[cfg(feature = "v2")]

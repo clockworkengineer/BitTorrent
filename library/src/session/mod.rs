@@ -1,3 +1,6 @@
+//! Session lifecycle orchestration, builder/configuration APIs, choking policies,
+//! event broadcasting, WebSeed workers, and supervised peer worker loops.
+
 #[cfg(feature = "std")]
 pub mod builder;
 #[cfg(feature = "std")]

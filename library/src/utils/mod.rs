@@ -1,3 +1,6 @@
+//! Shared protocol utilities: Bencode parsing/tokenizing, error types, I/O traits,
+//! cancellation tokens, `const SpinLock`, logging, and cryptographic/network helpers.
+
 pub mod average;
 pub mod bencode;
 pub mod bencode_tokenizer;

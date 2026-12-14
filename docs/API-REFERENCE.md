@@ -525,3 +525,23 @@ pub fn register_global_extension(handler: Arc<dyn ExtensionHandler>);
 - **Bencode Dictionary Helpers** (`utils::bencode::BNode`):
   - `BNode::dict_get_int<T>(&self, key: &[u8]) -> Option<T>` — extracts and converts integer dictionary entries safely.
   - `BNode::dict_get_str(&self, key: &[u8]) -> Option<&str>` — extracts UTF-8 string dictionary entries without boilerplate.
+
+---
+
+## 8. v0.4.0 Privacy, Throttling, Selectors & Dependency Injection APIs
+
+- **Bandwidth Rate Limiter** (`network::rate_limiter::RateLimiter`):
+  - `RateLimiter::new(bytes_per_sec: u64)` / `RateLimiter::unlimited()` / `RateLimiter::with_clock(bps, clock)` — lock-free atomic token bucket (`0` = unlimited).
+  - `RateLimiter::set_limit(bps)` — live runtime reconfiguration (e.g., Turtle Mode).
+  - `TorrentSession::set_download_limit(bps)` / `set_upload_limit(bps)` / `download_limit()` / `upload_limit()`.
+- **First & Last Pieces First Selector** (`core::selector::EdgePrioritySelector`):
+  - `EdgePrioritySelector::new(edge_count, inner)` / `EdgePrioritySelector::rarest_with_edges(edge_count)` — prioritizes leading and trailing pieces for media/archive preview before delegating to `inner`.
+- **IP Blocklist Engine** (`network::ip_filter::IpFilter`):
+  - `IpFilter::parse(&str)` / `IpFilter::load_from_file(path)` — parses `.p2p`, eMule `.dat`, and CIDR lists into coalesced IPv4/IPv6 intervals with `O(log N)` `is_blocked(IpAddr)` and `blocked_hits()`.
+- **Proxy & VPN Kill-Switch** (`network::proxy`, `network::interface_bind`):
+  - `ProxyConfig` (`ProxyKind::Socks5` / `ProxyKind::HttpConnect`) + `ProxySocketFactory`.
+  - `InterfaceBindConfig { interface_name, bind_ip, kill_switch }` + `BoundSocketFactory`.
+  - `EncryptionMode` (`Disabled` / `Preferred` / `Required`) and `SessionConfig::anonymous_mode`.
+- **Deterministic DI & Lifecycle** (`utils::io_traits`, `session::builder`):
+  - `MonotonicClock`, `EntropySource`, `CancellationToken`, `TorrentSessionBuilder::clock()`, `.entropy()`, `.extension_registry()`.
+  - `BitTorrentError::is_retryable()` and `BitTorrentError::is_security_violation()`.

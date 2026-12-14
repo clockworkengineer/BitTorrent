@@ -1,3 +1,6 @@
+//! Interactive modal dialogs for the desktop GUI: Drag-and-Drop overlay,
+//! Add Torrent inspector, Magnet input, Preferences/Settings, Delete confirmation, and About.
+
 use crate::app::TorrentClientApp;
 use crate::state::LibraryViewMode;
 use crate::theme::AppTheme;

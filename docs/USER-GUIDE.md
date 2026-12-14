@@ -200,3 +200,12 @@ To reset the client to default state, remove the `client_state.json` file when t
 
 ### Verifying Local Files (Fast Resume)
 BitTorrent-rs caches piece verification bitfields in `client_state.json`. When restarting the app, files will not undergo slow full re-hashing unless missing piece data is detected.
+
+---
+
+## New in v0.4.0
+
+- **Single-Instance Magnet & `.torrent` Forwarding**: Clicking a `magnet:` link in your browser or double-clicking a `.torrent` file while `torrent_client` is already open automatically forwards the URI to the running window and opens the Add Torrent inspector.
+- **Create Torrent Wizard (`🛠 Create`)**: Generate BitTorrent v1, v2 (BEP 52), or Hybrid `.torrent` files from any local file or folder with custom piece sizes, trackers, WebSeeds, private flag, and immediate seeding.
+- **Interactive Trackers & Peers Tabs**: Add or remove tracker URLs live in the `📡 Trackers` tab, and manually connect to peers (`ip:port`) directly from the `👥 Peers` tab.
+- **Live Turtle Mode & Bandwidth Scheduler**: Toggling `🐢 Speed Limit` in the toolbar immediately enforces token-bucket rate limits across all active sessions without restarting transfers.

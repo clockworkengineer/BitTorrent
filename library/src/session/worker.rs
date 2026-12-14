@@ -1,3 +1,8 @@
+//! Supervised per-peer asynchronous wire worker loop.
+//!
+//! Manages peer handshakes, MSE/PE negotiation, BEP 9 metadata fetching, BEP 11 PEX,
+//! BEP 6 Fast Extension grants, pipelined block requests, and panic-isolated supervision.
+
 use crate::core::torrent_context::{TorrentContext, TorrentStatus};
 use crate::error::BitTorrentError;
 use crate::log_debug;

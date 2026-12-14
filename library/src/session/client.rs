@@ -1,3 +1,6 @@
+//! High-level multi-torrent `TorrentClient` facade orchestrating concurrent
+//! [`TorrentSession`] instances under a shared [`Manager`](crate::manager::Manager).
+
 use crate::error::BitTorrentError;
 use crate::selector::PieceSelector;
 use crate::session::session::{SessionConfig, TorrentSession};

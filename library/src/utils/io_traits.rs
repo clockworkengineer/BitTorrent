@@ -1,3 +1,6 @@
+//! Hardware- and OS-agnostic I/O, socket, HTTP, clock, and entropy traits for
+//! `#![no_std]` portability and deterministic offline testing.
+
 use crate::error::BitTorrentError;
 
 /// A hardware-agnostic asynchronous socket trait.

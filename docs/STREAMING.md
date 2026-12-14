@@ -127,3 +127,10 @@ cargo run -p torrent_stream_example --release -- ./movie.torrent ./downloads 808
 
 Then open VLC and select:
 **Media → Open Network Stream → `http://127.0.0.1:8080/stream`**
+
+---
+
+## First & Last Pieces First & Subtitle Support (v0.4.0)
+
+- **`EdgePrioritySelector`**: For users who want fast container-header/seek-index preview without full sequential downloading, wrap `RarestFirstSelector` in `EdgePrioritySelector::rarest_with_edges(2)`.
+- **Subtitle Auto-Discovery & SRT → WebVTT (`torrent_client_shared::subtitles`)**: `find_matching_subtitles` locates sibling `.srt`/`.vtt` files in multi-file media torrents, and `srt_to_webvtt` converts SubRip timestamps to HTML5 `<track>`-compatible WebVTT on the fly.

@@ -1,3 +1,5 @@
+//! Zero-allocation streaming Bencode tokenizer with strict nesting-depth guards.
+
 use crate::error::{BencodeError, BitTorrentError};
 use alloc::string::ToString;
 

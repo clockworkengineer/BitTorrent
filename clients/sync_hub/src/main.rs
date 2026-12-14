@@ -1,3 +1,5 @@
+//! Command-line entry point for the `sync_hub` LAN folder synchronization daemon.
+
 use std::env;
 use std::path::PathBuf;
 use sync_hub::manager::SyncManager;

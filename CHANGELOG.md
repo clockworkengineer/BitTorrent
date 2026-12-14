@@ -2,13 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.4.0] - 2026-12-11
+## [0.4.0] - 2026-12-14
 
 ### Added
 - **Workspace Version Bump**: Bumped workspace crates, clients, examples, packaging manifests, and UI dialogs from `0.3.0` to `0.4.0`.
+- **Bandwidth Throttling, Scheduler & Queue/Ratio Manager**:
+  - Added lock-free `#![no_std]`-compatible token-bucket `RateLimiter` (`library/src/network/rate_limiter.rs`) enforcing global & per-session download/upload caps across peer wire and WebSeed transfers, wired into `torrent_client` Turtle Mode and `bt_daemon`.
+  - Added `BandwidthSchedule` (day-of-week bitmasks + overnight windows), `QueuePolicy`, `SeedLimitPolicy` (`Pause`/`Remove`/`RemoveWithData`), and `move_completed_files` in `torrent_client_shared`.
+- **Desktop UX, Torrent Creator & Single-Instance Forwarding**:
+  - Added `EdgePrioritySelector` ("Download First & Last Pieces First") in `library/src/core/selector.rs`.
+  - Added authenticated loopback `single_instance.rs` so clicking a 2nd `magnet:` link forwards directly to the running `torrent_client` window.
+  - Added the interactive **Create Torrent Wizard** (`creator.rs`, supporting v1, v2 BEP 52, and Hybrid), interactive Add/Remove Trackers and Manual Add Peer (`ip:port`) controls in `details.rs`, `RemoteDaemonBackend`, and cross-platform Unix disk-space detection.
+- **Privacy & Network Hardening**:
+  - Added `O(log N)` IPv4/IPv6 `IpFilter` (`.p2p`, eMule `.dat`, CIDR), pure-Rust SOCKS5 (RFC 1928/1929) & HTTP `CONNECT` `ProxySocketFactory`, VPN Kill-Switch `InterfaceBindConfig` / `BoundSocketFactory`, `EncryptionMode` (`Disabled`/`Preferred`/`Required`), and `anonymous_mode`.
+- **Organization, Automation & Arr-Stack Ecosystem**:
+  - Added `MetadataStore` (Categories, Tags, Watch Folders), shell-free `hooks.rs` (`%N/%F/%D/%I/%L/%T`), zero-dependency RSS 2.0/Atom parser & rule engine (`rss.rs`), Torznab/Jackett/Prowlarr search (`search.rs`), and SRT→WebVTT sibling subtitle auto-discovery (`subtitles.rs`).
+  - Added **qBittorrent Web API v2 Compatibility Shim** (`/api/v2/*` in `clients/bt_webui/src/qbit_compat.rs`) for drop-in Sonarr/Radarr/Prowlarr/mobile app compatibility.
+- **Embedded `#![no_std]` & Attributes Architecture**:
+  - Unlocked `#![no_std]` `embedded = ["utp", "mse", "v2"]` feature profile with `MonotonicClock`, `EntropySource`, `const SpinLock`, `CancellationToken`, supervised peer workers (`catch_unwind`), `VirtualSwarm`, `#![no_std]` `parse_peer_client`, and `bt_daemon --allowed-root` confinement.
+- **Examples & Scripts Organization**:
+  - Added 5 new self-contained runnable showcase examples (`privacy_security_example`, `v2_merkle_upgrade_example`, `super_seeding_events_example`, `webtorrent_virtual_swarm_example`, `utp_transport_example`), bringing the workspace to 13 examples, and moved `install.ps1` / `install.sh` into `scripts/`.
+
+### Performance
+- **Size & Speed Refactor**: Hybrid release profile (`opt-level = "z"` workspace + `opt-level = 3` on `bittorrent-rs`) reduced total 5-binary release size by 17% (Windows installer down from 7.15 MB → 6.72 MB), plus LRU file-handle cache & `O(log F)` lookup in `DiskBlockStorage`, `BTreeMap::range` lock-free flushes in `CachedBlockStorage`, and stack wire encoding (`PeerMessage::encode_to_stack`).
 
 ### Fixed
 - **Desktop Client (`torrent_client`)**: Fixed browser `magnet:` link and OS `.torrent` file association launches not opening the Add Torrent modal on single-argument startup, and resolved relative `download_dir` paths against the user's `Downloads` folder to prevent `Access is denied (os error 5)` when launched from read-only install directories.
+- **Sync Hub (`sync_hub`)**: Canonicalized watched root path in `DirectoryWatcher` to fix macOS FSEvents `/var` → `/private/var` symlink prefix mismatches.
 
 ### Security
 - **CVE & Protocol Vulnerability Remediation (49-Test Security Suite)**:
@@ -26,8 +46,9 @@ All notable changes to this project will be documented in this file.
 - **SOLID Architecture**: Added `HttpClient::get_range` and `WebSeedDownloadParams` (DIP), `DaemonClient`/`IpcDaemonClient` (DIP), `StateRepository`/`InMemoryStateRepository` (DIP/ISP), `ExtensionHandler`/`ExtensionRegistry` (`UtMetadataHandler`, `UtPexHandler`, `UtHolepunchHandler`) (OCP), decomposed `utp.rs` into `utp/{mod,header,congestion,socket}.rs` (SRP), and extracted `clients/bt_webui/src/lib.rs` for testability.
 
 ### Documentation
-- Added `docs/SECURITY-ARCHITECTURE.md` covering the threat model, 35-test CVE mitigation matrix, local service isolation, and unsafe-code policy.
-- Updated `SECURITY.md`, `docs/DAEMON-AND-WEBUI.md`, `docs/ARCHITECTURE.md`, `docs/API-REFERENCE.md`, `docs/UTP.md`, `docs/ENCRYPTION.md`, `docs/STREAMING.md`, `docs/README.md`, and `README.md`.
+- Added `docs/SECURITY-ARCHITECTURE.md` (49-test CVE mitigation matrix), `docs/PRIVACY-AND-NETWORKING.md`, `docs/AUTOMATION-AND-INTEGRATIONS.md`, and `examples/README.md` (13 examples).
+- Updated `SECURITY.md`, `docs/DAEMON-AND-WEBUI.md`, `docs/ARCHITECTURE.md`, `docs/API-REFERENCE.md`, `docs/USER-GUIDE.md`, `docs/UTP.md`, `docs/ENCRYPTION.md`, `docs/STREAMING.md`, `docs/PACKAGING-AND-DISTRIBUTION.md`, `docs/README.md`, and `README.md`.
+- Added `//!` module-level documentation headers across all workspace Rust source files.
 
 ## [0.3.0] - 2026-10-27
 

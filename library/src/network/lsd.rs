@@ -1,3 +1,8 @@
+//! Local Service Discovery (BEP 14) UDP multicast announcer and listener.
+//!
+//! Broadcasts and parses `BT-SEARCH` announcements over `239.192.152.143:6771`
+//! to discover peers on the local area network without trackers or DHT.
+
 use crate::tracker::PeerDetails;
 use crate::utils::util::LockExt;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};

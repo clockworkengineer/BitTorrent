@@ -1,3 +1,6 @@
+//! Shared client domain models, IPC protocol, HTTP Range streaming, bandwidth scheduling,
+//! queue/seed-ratio policies, categories/tags, watch folders, hooks, RSS, Torznab search, and subtitles.
+
 use bittorrent_rs::TorrentSession;
 use bittorrent_rs::internals::TorrentContext;
 use std::sync::mpsc;

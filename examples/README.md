@@ -1,60 +1,35 @@
-# Examples
+# BitTorrent-rs Examples Catalog
 
-This folder is reserved for example projects and demonstration code that use the `library` crate.
+This directory contains **13 runnable workspace examples** demonstrating every major subsystem of `bittorrent-rs`.
 
-## Available Examples
-
-### 1. Torrent Session Example (`torrent_session_example`)
-Demonstrates the basic `TorrentSession` lifecycle API (loading, starting, pausing, resuming, and stopping).
+Run any example from the repository root with:
 ```bash
-cargo run -p torrent_session_example --release -- <torrent-file> <download-dir>
+cargo run -p <example_name>
 ```
 
-### 2. Torrent Info Example (`torrent_info_example`)
-Demonstrates loading and parsing a standard BitTorrent `.torrent` (metainfo) file and extracting its metadata, trackers, web seeds, and file list.
-```bash
-cargo run -p torrent_info_example --release -- <torrent-file-path>
-```
+---
 
-### 3. Magnet DHT Example (`magnet_dht_example`)
-Demonstrates parsing magnet URIs and bootstrapping a DHT session to fetch torrent metadata.
-```bash
-cargo run -p magnet_dht_example --release -- "<magnet-uri>" [download-dir]
-```
+## Offline / Self-Contained Showcase Examples (No External Network Required)
 
-### 4. Fast Resume Example (`torrent_fast_resume_example`)
-Demonstrates how to initialize a `TorrentSession` with `skip_hash_check: true` to bypass full disk verification of existing files on startup (significantly reducing startup times).
-```bash
-cargo run -p torrent_fast_resume_example --release -- <torrent-file> <download-dir>
-```
+| Example | Demonstrated APIs | Run Command |
+| :--- | :--- | :--- |
+| [`privacy_security_example`](privacy_security_example/src/main.rs) | `IpFilter` (`.p2p`/`.dat`/CIDR), `RateLimiter` (global + Turtle Mode), `InterfaceBindConfig` / `BoundSocketFactory` (VPN Kill-Switch), `ProxySocketFactory` (SOCKS5/HTTP CONNECT), `EncryptionMode::Required`, `anonymous_mode`, SSRF guard | `cargo run -p privacy_security_example` |
+| [`v2_merkle_upgrade_example`](v2_merkle_upgrade_example/src/main.rs) | BEP 52 `MerkleTree`, `MerkleProof` verification & tamper rejection, v1/v2/Hybrid `TorrentBuilder`, `TorrentUpgrader` (v1 → Hybrid) | `cargo run -p v2_merkle_upgrade_example` |
+| [`super_seeding_events_example`](super_seeding_events_example/src/main.rs) | `EdgePrioritySelector` ("First & Last Pieces First"), `EventBroadcaster` / `SessionEvent`, BEP 16 `super_seeding`, `PolicyChokingStrategy` (`BitTyrantPolicy` / `StandardTitForTatPolicy`), `parse_peer_client` | `cargo run -p super_seeding_events_example` |
+| [`webtorrent_virtual_swarm_example`](webtorrent_virtual_swarm_example/src/main.rs) | WebTorrent SDP offer/answer (`create_webtorrent_offer` / `create_webtorrent_answer`), zero-disk `MemStorage`, loopback `WebRtcSocketAdapter::create_pair` wire exchange | `cargo run -p webtorrent_virtual_swarm_example` |
+| [`utp_transport_example`](utp_transport_example/src/main.rs) | BEP 29 `UtpHeader` framing, SACK bitmask arithmetic (`build_sack_bitmask` / `parse_sacked_seqs` / `is_seq_sacked`), RFC 6817 `LedbatCongestionController` | `cargo run -p utp_transport_example` |
 
-### 5. Port Mapping Example (`port_mapping_example`)
-Demonstrates automated port mapping configuration using `FallbackPortMapper` to request and release TCP/UDP port mapping leases on a local gateway router via NAT-PMP or UPnP SOAP protocols.
-```bash
-cargo run -p port_mapping_example --release
-```
+---
 
-### 6. Torrent Creator Example (`torrent_creator_example`)
-Demonstrates programmatic `.torrent` creation from a file or directory using `TorrentBuilder`. Supports BitTorrent v1, v2 (BEP 52 Merkle trees & piece layers), and Hybrid torrents with custom piece lengths, announce tracker tiers, WebSeed mirrors, and automatic Magnet URI generation.
-```bash
-# Package a file or directory into a hybrid torrent with 64 KiB pieces
-cargo run -p torrent_creator_example --release -- ./input_dir ./output.torrent hybrid 64
-```
+## Core Transfer, Storage & Network Examples
 
-### 7. Torrent Stream Example (`torrent_stream_example`)
-Demonstrates sequential seekable media streaming using `TorrentStream` and `StreamingPieceSelector`. Spins up a lightweight local HTTP server supporting HTTP 206 `Range` requests, allowing video players (such as VLC, mpv, or browsers) to stream media files progressively while downloading and seeking within uncompleted torrents.
-```bash
-cargo run -p torrent_stream_example --release -- <torrent-file-or-magnet> [download-dir] [port] [file-index]
-
-# Stream to media player via:
-# VLC -> Media -> Open Network Stream -> http://127.0.0.1:8080/stream
-```
-
-### 8. Selective Download Example (`selective_download_example`)
-Demonstrates BEP 53 (`so=`) selective file/range filtering and dynamic WebSeed HTTP mirror tracking. Shows how to configure `TorrentSession` to only fetch specific file indices, prints detailed bandwidth and piece reduction metrics via `session.bep53_evaluation()`, and manages multi-mirror WebSeed endpoints with dynamic latency scoring and circuit breaking.
-```bash
-cargo run -p selective_download_example --release -- <torrent-file-or-magnet> <download-dir> [selected-indices]
-
-# Example: only download file indices 0 and 2
-cargo run -p selective_download_example --release -- my_archive.torrent ./downloads 0,2
-```
+| Example | Demonstrated APIs | Run Command |
+| :--- | :--- | :--- |
+| [`torrent_session_example`](torrent_session_example/src/main.rs) | Full `TorrentSession` + `Tracker` download loop from a `.torrent` file | `cargo run -p torrent_session_example` |
+| [`torrent_info_example`](torrent_info_example/src/main.rs) | Parsing and inspecting `.torrent` metainfo files (`MetaInfoFile`) | `cargo run -p torrent_info_example` |
+| [`magnet_dht_example`](magnet_dht_example/src/main.rs) | Magnet URI resolution (`TorrentSession::from_magnet`) + Kademlia DHT (BEP 5) | `cargo run -p magnet_dht_example` |
+| [`torrent_creator_example`](torrent_creator_example/src/main.rs) | Creating `.torrent` files and magnet links from local files/folders | `cargo run -p torrent_creator_example` |
+| [`torrent_fast_resume_example`](torrent_fast_resume_example/src/main.rs) | BEP 47 `.fastresume` export, on-disk validation, and instant session resumption | `cargo run -p torrent_fast_resume_example` |
+| [`selective_download_example`](selective_download_example/src/main.rs) | Per-file `FilePriority` (`Skip`, `Low`, `Normal`, `High`) selective downloading | `cargo run -p selective_download_example` |
+| [`torrent_stream_example`](torrent_stream_example/src/main.rs) | Seekable `TorrentStream` (`Read + Seek`) + `StreamingPieceSelector` lookahead | `cargo run -p torrent_stream_example` |
+| [`port_mapping_example`](port_mapping_example/src/main.rs) | Automated UPnP (SSDP/IGD SOAP) and NAT-PMP (RFC 6886) port forwarding | `cargo run -p port_mapping_example` |

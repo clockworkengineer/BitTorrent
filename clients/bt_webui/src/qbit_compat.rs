@@ -2,7 +2,7 @@
 //!
 //! Implements the core `/api/v2/*` endpoints used by Sonarr, Radarr, Lidarr,
 //! Readarr, Prowlarr, Autobrr, Cross-Seed, and mobile remote controllers
-//! (qBitController, LunaSea, nzb360), backed directly by [`DaemonClient`].
+//! (qBitController, LunaSea, nzb360), backed directly by [`torrent_client_shared::DaemonClient`].
 
 use crate::AppState;
 use axum::{

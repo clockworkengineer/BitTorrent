@@ -1,3 +1,8 @@
+//! Cross-platform recursive directory watcher for `sync_hub` (`notify`-backed).
+//!
+//! Canonicalizes watched root paths so symlinked directories (such as macOS
+//! `/var` → `/private/var`) emit consistent relative [`FsEvent`] notifications.
+
 use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};

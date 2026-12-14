@@ -1,3 +1,6 @@
+//! Disk and in-memory block storage, write coalescing cache, BEP 47 fast resume,
+//! BEP 52 piece layers caching, seekable streaming, and parallel hash verification.
+
 #[cfg(feature = "std")]
 pub mod assembler;
 #[cfg(feature = "std")]

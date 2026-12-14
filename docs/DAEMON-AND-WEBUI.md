@@ -153,3 +153,6 @@ For the full threat model and CVE mitigation matrix, see [`SECURITY-ARCHITECTURE
 - **Real-Time Swarm & Piece Visualizer**: Dynamic grid canvas color-coding pieces in emerald green (verified local), sky blue (swarm availability), or slate grey (missing).
 - **Client Identification**: Displays parsed client badges (`qBittorrent`, `Transmission`, `Deluge`, `WebTorrent`).
 - **HTML5 In-Browser Video Player**: Interactive video modal allowing users to stream downloading video files before download finishes.
+- **Filesystem Confinement (`--allowed-root`)**: `bt_daemon --allowed-root <DIR>` strictly confines all added `.torrent` file reads and download directory writes to the configured root, blocking path traversal and symlink escapes.
+- **Global Rate Limits**: `Engine::set_global_rate_limits(down_bps, up_bps)` enforces shared token-bucket limits across all daemon sessions.
+- **qBittorrent Web API v2 Compatibility (`/api/v2/*`)**: `bt_webui` mounts a drop-in qBittorrent v2 API shim (`qbit_compat.rs`) supporting Sonarr, Radarr, Lidarr, Prowlarr, Autobrr, and mobile remote apps (see [`AUTOMATION-AND-INTEGRATIONS.md`](AUTOMATION-AND-INTEGRATIONS.md)).

@@ -158,7 +158,7 @@ impl DiffieHellman {
         }
     }
 
-    /// Generates a new random private/public key pair using a hardware-agnostic [`EntropySource`].
+    /// Generates a new random private/public key pair using a hardware-agnostic [`crate::utils::io_traits::EntropySource`].
     #[must_use]
     pub fn new_with_entropy(rng: &dyn crate::io_traits::EntropySource) -> Self {
         let mut private_bytes = [0u8; 96];

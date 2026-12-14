@@ -1,3 +1,8 @@
+//! Magnet URI (BEP 9, BEP 52, BEP 53) parser and canonical serializer.
+//!
+//! Supports SHA-1 (`urn:btih:`) and BitTorrent v2 SHA-256 (`urn:btmh:1220...`) info-hashes,
+//! tracker URLs (`tr=`), WebSeeds (`ws=`), and BEP 53 selective file index ranges (`so=`).
+
 use crate::error::BitTorrentError;
 use alloc::format;
 use alloc::string::String;

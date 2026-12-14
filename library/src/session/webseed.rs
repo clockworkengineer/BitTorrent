@@ -1,3 +1,6 @@
+//! BEP 17 / BEP 19 HTTP WebSeed mirror download worker with BEP 38 health scoring,
+//! circuit-breaker failover, SSRF validation, and token-bucket rate limiting.
+
 use crate::constants::BLOCK_SIZE;
 use crate::core::torrent_context::{TorrentContext, TorrentStatus};
 use crate::error::BitTorrentError;

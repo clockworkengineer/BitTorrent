@@ -2,7 +2,7 @@
 //!
 //! Provides uTP packet framing, 20-byte header encode/decode, one-way delay tracking,
 //! dynamic congestion window (`cwnd`) scaling via LEDBAT, and a [`UtpSocketAdapter`]
-//! that wraps a UDP socket as an [`AsyncSocket`]-compatible peer transport.
+//! that wraps a UDP socket as an [`crate::utils::io_traits::AsyncSocket`]-compatible peer transport.
 //!
 //! ## Protocol Overview
 //!

@@ -1,3 +1,5 @@
+//! Private `.torrent` snapshot generator for `sync_hub` directories.
+
 use bittorrent_rs::TorrentBuilder;
 use std::path::Path;
 
