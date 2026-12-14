@@ -6,6 +6,35 @@ const dirInput = document.getElementById('dir-input');
 const addBtn = document.getElementById('add-btn');
 const statusBadge = document.getElementById('daemon-status-badge');
 
+function initAuthToken() {
+    const params = new URLSearchParams(window.location.search);
+    const urlToken = params.get('token');
+    if (urlToken) {
+        sessionStorage.setItem('bt_webui_token', urlToken);
+        params.delete('token');
+        const cleanQuery = params.toString();
+        const cleanUrl = window.location.pathname + (cleanQuery ? `?${cleanQuery}` : '') + window.location.hash;
+        window.history.replaceState({}, '', cleanUrl);
+    }
+    return sessionStorage.getItem('bt_webui_token') || '';
+}
+
+const AUTH_TOKEN = initAuthToken();
+
+function appendTokenQuery(url) {
+    if (!AUTH_TOKEN) return url;
+    const sep = url.includes('?') ? '&' : '?';
+    return `${url}${sep}token=${encodeURIComponent(AUTH_TOKEN)}`;
+}
+
+function apiFetch(url, options = {}) {
+    const headers = Object.assign({}, options.headers || {});
+    if (AUTH_TOKEN) {
+        headers['Authorization'] = `Bearer ${AUTH_TOKEN}`;
+    }
+    return fetch(url, Object.assign({}, options, { headers }));
+}
+
 function showToast(message, isError = false) {
     const toast = document.getElementById('toast');
     toast.textContent = message;
@@ -23,7 +52,7 @@ function showToast(message, isError = false) {
 
 function connectWebSocket() {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${window.location.host}/api/ws`);
+    ws = new WebSocket(appendTokenQuery(`${proto}//${window.location.host}/api/ws`));
 
     ws.onopen = () => {
         statusBadge.innerHTML = '<span class="indicator"></span> Connected';
@@ -146,7 +175,7 @@ function fmtBytes(bytes) {
 // Actions
 window.pauseTorrent = async (hash) => {
     try {
-        const res = await fetch(`/api/torrents/${hash}/pause`, { method: 'POST' });
+        const res = await apiFetch(`/api/torrents/${hash}/pause`, { method: 'POST' });
         const data = await res.json();
         if (res.ok) showToast("Torrent paused successfully");
         else showToast(data.reason || "Failed to pause torrent", true);
@@ -157,7 +186,7 @@ window.pauseTorrent = async (hash) => {
 
 window.resumeTorrent = async (hash) => {
     try {
-        const res = await fetch(`/api/torrents/${hash}/resume`, { method: 'POST' });
+        const res = await apiFetch(`/api/torrents/${hash}/resume`, { method: 'POST' });
         const data = await res.json();
         if (res.ok) showToast("Torrent resumed successfully");
         else showToast(data.reason || "Failed to resume torrent", true);
@@ -169,7 +198,7 @@ window.resumeTorrent = async (hash) => {
 window.removeTorrent = async (hash) => {
     const purge = confirm("Do you also want to delete the downloaded files from the disk?");
     try {
-        const res = await fetch(`/api/torrents/${hash}?purge=${purge}`, { method: 'DELETE' });
+        const res = await apiFetch(`/api/torrents/${hash}?purge=${purge}`, { method: 'DELETE' });
         const data = await res.json();
         if (res.ok) showToast("Torrent removed successfully");
         else showToast(data.reason || "Failed to remove torrent", true);
@@ -180,7 +209,7 @@ window.removeTorrent = async (hash) => {
 
 window.toggleSuperSeed = async (hash, enabled) => {
     try {
-        const res = await fetch(`/api/torrents/${hash}/super-seeding`, {
+        const res = await apiFetch(`/api/torrents/${hash}/super-seeding`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ enabled })
@@ -199,17 +228,59 @@ function hasMediaExtension(name) {
     return mediaExts.some(ext => name.toLowerCase().endsWith(ext));
 }
 
-function updateAddBtnState() {
-    addBtn.disabled = !magnetInput.value.trim();
+magnetInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+        addBtn.click();
+    }
+});
+
+const uploadBtn = document.getElementById('upload-btn');
+const torrentFileInput = document.getElementById('torrent-file-input');
+if (uploadBtn && torrentFileInput) {
+    uploadBtn.addEventListener('click', () => torrentFileInput.click());
+    torrentFileInput.addEventListener('change', async () => {
+        const file = torrentFileInput.files && torrentFileInput.files[0];
+        if (!file) return;
+        const download_dir = dirInput.value.trim() || null;
+        uploadBtn.disabled = true;
+        const orig = uploadBtn.textContent;
+        uploadBtn.textContent = 'Uploading...';
+        try {
+            const buf = await file.arrayBuffer();
+            const bytes = new Uint8Array(buf);
+            let binary = '';
+            const chunk = 0x8000;
+            for (let i = 0; i < bytes.length; i += chunk) {
+                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+            }
+            const data_base64 = btoa(binary);
+            const res = await apiFetch('/api/torrents/upload', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ filename: file.name, data_base64, download_dir })
+            });
+            const data = await res.json();
+            if (res.ok) {
+                showToast(`Added "${file.name}" successfully`);
+            } else {
+                showToast(data.reason || 'Failed to upload torrent', true);
+            }
+        } catch (e) {
+            showToast('Network error while uploading .torrent', true);
+        } finally {
+            uploadBtn.disabled = false;
+            uploadBtn.textContent = orig;
+            torrentFileInput.value = '';
+        }
+    });
 }
-magnetInput.addEventListener('input', updateAddBtnState);
-updateAddBtnState();
 
 addBtn.addEventListener('click', async () => {
     const torrent_path = magnetInput.value.trim();
     const download_dir = dirInput.value.trim() || null;
     if (!torrent_path) {
-        showToast("Please enter a torrent file path or magnet link", true);
+        magnetInput.focus();
+        showToast("Paste a magnet link or .torrent path above, or click 'Upload Torrent File'", true);
         return;
     }
 
@@ -218,7 +289,7 @@ addBtn.addEventListener('click', async () => {
     addBtn.textContent = "Adding...";
 
     try {
-        const res = await fetch('/api/torrents/add', {
+        const res = await apiFetch('/api/torrents/add', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ torrent_path, download_dir })
@@ -235,7 +306,7 @@ addBtn.addEventListener('click', async () => {
         showToast("Error adding torrent", true);
     } finally {
         addBtn.textContent = originalText;
-        updateAddBtnState();
+        addBtn.disabled = false;
     }
 });
 
@@ -269,7 +340,7 @@ window.openStreamModal = async (infoHash, torrentName) => {
     streamModal.classList.remove('hidden');
 
     try {
-        const res = await fetch(`/api/torrents/${infoHash}/files`);
+        const res = await apiFetch(`/api/torrents/${infoHash}/files`);
         if (res.ok) {
             const data = await res.json();
             if (data.files && data.files.length > 0) {
@@ -304,9 +375,11 @@ window.openStreamModal = async (infoHash, torrentName) => {
 };
 
 function loadStreamSource(infoHash, fileIndex) {
-    const streamEndpoint = fileIndex !== undefined && fileIndex !== null 
-        ? `/api/stream/${infoHash}/${fileIndex}`
-        : `/api/stream/${infoHash}`;
+    const streamEndpoint = appendTokenQuery(
+        fileIndex !== undefined && fileIndex !== null
+            ? `/api/stream/${infoHash}/${fileIndex}`
+            : `/api/stream/${infoHash}`
+    );
 
     streamUrlDisplay.textContent = streamEndpoint;
     streamStatus.textContent = 'Buffering streaming pieces from peers...';
@@ -438,7 +511,7 @@ window.closeSwarmModal = () => {
 async function fetchFilesData() {
     if (!currentSwarmHash) return;
     try {
-        const res = await fetch(`/api/torrents/${currentSwarmHash}/files`);
+        const res = await apiFetch(`/api/torrents/${currentSwarmHash}/files`);
         if (res.ok) {
             const data = await res.json();
             renderSwarmFiles(data.files || []);
@@ -480,7 +553,7 @@ function renderSwarmFiles(files) {
 
 window.changeFilePriority = async (infoHash, fileIndex, priority) => {
     try {
-        const res = await fetch(`/api/torrents/${infoHash}/files/${fileIndex}/priority`, {
+        const res = await apiFetch(`/api/torrents/${infoHash}/files/${fileIndex}/priority`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ priority })
@@ -515,8 +588,8 @@ async function fetchSwarmData() {
     try {
         // Fetch peers and pieces concurrently
         const [peersRes, piecesRes] = await Promise.all([
-            fetch(`/api/torrents/${currentSwarmHash}/peers`),
-            fetch(`/api/torrents/${currentSwarmHash}/pieces`),
+            apiFetch(`/api/torrents/${currentSwarmHash}/peers`),
+            apiFetch(`/api/torrents/${currentSwarmHash}/pieces`),
         ]);
 
         if (peersRes.ok) {

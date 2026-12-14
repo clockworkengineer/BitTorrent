@@ -1,5 +1,6 @@
 target/
 /downloads/
+scripts/downloads/
 *.log
 torrent_client_state.txt
 .piece_layers/

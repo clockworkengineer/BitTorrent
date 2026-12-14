@@ -109,6 +109,106 @@ struct AddPayload {
     download_dir: Option<String>,
 }
 
+#[derive(serde::Deserialize)]
+struct UploadPayload {
+    filename: String,
+    data_base64: String,
+    download_dir: Option<String>,
+}
+
+async fn upload_torrent(
+    State(state): State<AppState>,
+    Json(payload): Json<UploadPayload>,
+) -> impl IntoResponse {
+    // Bound encoded payload (~10 MiB max .torrent file)
+    if payload.data_base64.len() > 14 * 1024 * 1024 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "status": "error", "reason": "Uploaded .torrent file exceeds 10 MiB limit" })),
+        )
+            .into_response();
+    }
+    let decoded = match decode_base64(&payload.data_base64) {
+        Ok(bytes) if !bytes.is_empty() => bytes,
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "status": "error", "reason": "Invalid base64 .torrent data" })),
+            )
+                .into_response();
+        }
+    };
+    let clean_name: String = std::path::Path::new(&payload.filename)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("uploaded.torrent")
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let final_name = if clean_name.to_ascii_lowercase().ends_with(".torrent") {
+        clean_name
+    } else {
+        format!("{}.torrent", clean_name)
+    };
+    let upload_dir = std::env::temp_dir().join("BitTorrent-rs").join("uploads");
+    if let Err(e) = std::fs::create_dir_all(&upload_dir) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "status": "error", "reason": format!("Failed to create uploads dir: {}", e) })),
+        )
+            .into_response();
+    }
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let dest = upload_dir.join(format!("{}_{}", unique, final_name));
+    if let Err(e) = std::fs::write(&dest, &decoded) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "status": "error", "reason": format!("Failed to save uploaded .torrent: {}", e) })),
+        )
+            .into_response();
+    }
+    map_ipc_result(
+        state.daemon.send(&IpcMessage::Add {
+            torrent_path: dest.to_string_lossy().to_string(),
+            download_dir: payload.download_dir,
+        }),
+        Some(&state),
+    )
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, ()> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf = 0u32;
+    let mut bits = 0u8;
+    for b in input.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\r' | b'\n' | b' ' | b'\t' => continue,
+            _ => return Err(()),
+        };
+        buf = (buf << 6) | val as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
 async fn add_torrent(
     State(state): State<AppState>,
     Json(payload): Json<AddPayload>,
@@ -310,20 +410,51 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
 
 // Embedded Static Assets
 
-async fn serve_html() -> impl IntoResponse {
-    Html(include_str!("../frontend/index.html"))
+pub fn extract_cookie_token(cookie_header: Option<&str>) -> Option<&str> {
+    let raw = cookie_header?;
+    for part in raw.split(';') {
+        if let Some(val) = part.trim().strip_prefix("bt_webui_token=") {
+            if !val.is_empty() {
+                return Some(val);
+            }
+        }
+    }
+    None
+}
+
+async fn serve_html(State(state): State<AppState>) -> Response {
+    let mut res = (
+        [(header::CACHE_CONTROL, "no-store")],
+        Html(include_str!("../frontend/index.html")),
+    )
+        .into_response();
+    if let Some(ref tok) = state.auth_token
+        && let Ok(val) = HeaderValue::from_str(&format!(
+            "bt_webui_token={}; HttpOnly; SameSite=Strict; Path=/",
+            tok
+        ))
+    {
+        res.headers_mut().insert(header::SET_COOKIE, val);
+    }
+    res
 }
 
 async fn serve_css() -> impl IntoResponse {
     (
-        [("content-type", "text/css")],
+        [
+            (header::CONTENT_TYPE, "text/css"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
         include_str!("../frontend/style.css"),
     )
 }
 
 async fn serve_js() -> impl IntoResponse {
     (
-        [("content-type", "application/javascript")],
+        [
+            (header::CONTENT_TYPE, "application/javascript"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
         include_str!("../frontend/app.js"),
     )
 }
@@ -398,7 +529,14 @@ pub async fn security_headers_and_host_guard(
             let query_token_ok = extract_query_token(req.uri().query())
                 .map(|t| constant_time_eq(t.as_bytes(), expected_token.as_bytes()))
                 .unwrap_or(false);
-            if !auth_header_ok && !query_token_ok {
+            let cookie_token_ok = extract_cookie_token(
+                req.headers()
+                    .get(header::COOKIE)
+                    .and_then(|v| v.to_str().ok()),
+            )
+            .map(|t| constant_time_eq(t.as_bytes(), expected_token.as_bytes()))
+            .unwrap_or(false);
+            if !auth_header_ok && !query_token_ok && !cookie_token_ok {
                 return (StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
             }
         }
@@ -426,6 +564,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/health", get(health_check))
         .route("/api/ws", get(ws_handler))
         .route("/api/torrents/add", post(add_torrent))
+        .route("/api/torrents/upload", post(upload_torrent))
         .route("/api/torrents/:info_hash/pause", post(pause_torrent))
         .route("/api/torrents/:info_hash/resume", post(resume_torrent))
         .route("/api/torrents/:info_hash/files", get(get_torrent_files))

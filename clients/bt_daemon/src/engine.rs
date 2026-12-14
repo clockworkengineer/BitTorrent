@@ -194,13 +194,34 @@ impl Engine {
         bitfield_hex: Option<String>,
         fast_resume_file: Option<String>,
     ) -> Result<(), String> {
+        let trimmed_source = torrent_path.trim().trim_matches('"');
+        let torrent_path =
+            if trimmed_source.len() >= 8 && trimmed_source[..8].eq_ignore_ascii_case("magnet:?") {
+                format!("magnet:?{}", &trimmed_source[8..])
+            } else {
+                trimmed_source.to_string()
+            };
         let torrent_path_buf = PathBuf::from(&torrent_path);
-        let download_dir_buf = PathBuf::from(
-            download_dir_override
-                .as_deref()
-                .filter(|d| !d.trim().is_empty())
-                .unwrap_or(&self.download_dir),
-        );
+        let raw_dir = download_dir_override
+            .as_deref()
+            .map(|d| d.trim().trim_matches('"'))
+            .filter(|d| !d.is_empty())
+            .unwrap_or(&self.download_dir);
+        let download_dir_buf = {
+            let p = PathBuf::from(raw_dir);
+            if p.is_absolute() || self.allowed_root.is_some() {
+                p
+            } else {
+                let default_dl = dirs::download_dir()
+                    .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+                    .unwrap_or_else(|| PathBuf::from("."));
+                if raw_dir.eq_ignore_ascii_case("downloads") || raw_dir == "." {
+                    default_dl
+                } else {
+                    default_dl.join(raw_dir)
+                }
+            }
+        };
 
         self.check_allowed_root(&download_dir_buf)?;
         if !torrent_path.starts_with("magnet:?") {

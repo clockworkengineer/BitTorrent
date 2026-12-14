@@ -56,6 +56,9 @@ async fn main() {
         auth_token = Some(generated);
     }
 
+    let addr = SocketAddr::from((host, port));
+    println!("WebUI Server running at http://{}", addr);
+
     let state = AppState {
         notify: Arc::new(tokio::sync::Notify::new()),
         stream_port,
@@ -64,8 +67,6 @@ async fn main() {
     };
 
     let app = build_router(state);
-    let addr = SocketAddr::from((host, port));
-    println!("WebUI Server running at http://{}", addr);
 
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
     axum::serve(listener, app).await.unwrap();
