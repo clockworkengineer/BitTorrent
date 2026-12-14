@@ -19,8 +19,17 @@ pub struct DirectoryWatcher {
 impl DirectoryWatcher {
     pub fn watch(path: impl AsRef<Path>) -> Result<Self, notify::Error> {
         let (tx, rx) = channel();
-        let path_to_watch = path.as_ref().to_path_buf();
+        let raw_path = path.as_ref().to_path_buf();
+        let path_to_watch = std::fs::canonicalize(&raw_path).unwrap_or_else(|_| raw_path.clone());
         let path_to_watch_clone = path_to_watch.clone();
+        let raw_path_clone = raw_path.clone();
+
+        let strip_root = move |p: &Path| -> Option<PathBuf> {
+            p.strip_prefix(&path_to_watch_clone)
+                .or_else(|_| p.strip_prefix(&raw_path_clone))
+                .ok()
+                .map(|rel| rel.to_path_buf())
+        };
 
         let mut watcher = RecommendedWatcher::new(
             move |res: Result<notify::Event, notify::Error>| {
@@ -30,16 +39,19 @@ impl DirectoryWatcher {
                             for p in event.paths {
                                 if p.exists() {
                                     // Make path relative to watched root if possible
-                                    if let Ok(rel) = p.strip_prefix(&path_to_watch_clone) {
-                                        let _ = tx.send(FsEvent::Updated(rel.to_path_buf()));
+                                    if let Some(rel) = strip_root(&p) {
+                                        let _ = tx.send(FsEvent::Updated(rel));
                                     }
+                                } else if let Some(rel) = strip_root(&p) {
+                                    // On macOS FSEvents, removals may arrive as Modify(Name(_))
+                                    let _ = tx.send(FsEvent::Deleted(rel));
                                 }
                             }
                         }
                         EventKind::Remove(_) => {
                             for p in event.paths {
-                                if let Ok(rel) = p.strip_prefix(&path_to_watch_clone) {
-                                    let _ = tx.send(FsEvent::Deleted(rel.to_path_buf()));
+                                if let Some(rel) = strip_root(&p) {
+                                    let _ = tx.send(FsEvent::Deleted(rel));
                                 }
                             }
                         }
@@ -47,7 +59,7 @@ impl DirectoryWatcher {
                     }
                 }
             },
-            Config::default().with_poll_interval(Duration::from_millis(500)),
+            Config::default().with_poll_interval(Duration::from_millis(200)),
         )?;
 
         watcher.watch(&path_to_watch, RecursiveMode::Recursive)?;
@@ -75,11 +87,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let watcher = DirectoryWatcher::watch(&dir).unwrap();
+        // Allow OS watcher backends (notably macOS FSEvents) to finish arming.
+        std::thread::sleep(Duration::from_millis(200));
         let file = dir.join("hello.txt");
         std::fs::write(&file, b"hello").unwrap();
 
         let mut saw_update = false;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while std::time::Instant::now() < deadline {
             if let Ok(ev) = watcher.receiver().recv_timeout(Duration::from_millis(200)) {
                 if matches!(ev, FsEvent::Updated(_)) {
